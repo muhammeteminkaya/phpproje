@@ -4,12 +4,13 @@
  *
  * Tablodaki veya yaklaşan ödemelerdeki durum etiketine tıklandığında açılan
  * mini menüden (Ödendi / Ödenecek / Ertelendi) gelen POST isteğini işler.
+ * Kayıt sahipliğini sunucu tarafında (kullanici_id ile) doğrular.
  */
 
 require_once 'auth.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Location: index.php');
+    header('Location: index.php?hata=bulunamadi');
     exit;
 }
 
@@ -18,13 +19,23 @@ if (!csrf_dogrula($_POST['csrf'] ?? '')) {
     exit;
 }
 
-$kayit_id   = isset($_POST['id']) ? (int)$_POST['id'] : 0;
+$kayit_id   = filter_var($_POST['id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $yeni_durum = isset($_POST['durum']) ? trim($_POST['durum']) : '';
 $gecerli    = ['Ödendi', 'Ödenecek', 'Ertelendi'];
 
-if ($kayit_id > 0 && in_array($yeni_durum, $gecerli, true)) {
-    kayit_durum_guncelle($kullanici_id, $kayit_id, $yeni_durum);
+if (!$kayit_id || !in_array($yeni_durum, $gecerli, true)) {
+    header('Location: index.php?hata=bulunamadi');
+    exit;
 }
+
+// Kullanıcı mevcut durumuyla aynı durumu gönderirse yetkisiz sayma; önce sahipliği kontrol et
+$mevcut = kayit_getir($kullanici_id, (int)$kayit_id);
+if (!$mevcut) {
+    header('Location: index.php?hata=bulunamadi');
+    exit;
+}
+
+kayit_durum_guncelle($kullanici_id, (int)$kayit_id, $yeni_durum);
 
 header('Location: index.php?durum_degisti=' . urlencode($yeni_durum));
 exit;

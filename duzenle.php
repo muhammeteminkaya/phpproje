@@ -8,13 +8,40 @@
 
 require_once 'auth.php';
 
-$kayit_id = isset($_GET['id']) ? (int)$_GET['id'] : (int)($_POST['id'] ?? 0);
-$mevcut   = kayit_getir($kullanici_id, $kayit_id);
+$ham_id   = $_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['id'] ?? $_GET['id'] ?? '') : ($_GET['id'] ?? '');
+$kayit_id = filter_var($ham_id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+$mevcut   = $kayit_id ? kayit_getir($kullanici_id, (int)$kayit_id) : null;
 
 if (!$mevcut) {
-    header('Location: index.php');
+    http_response_code(404);
+    $sayfa_basligi = 'Kayıt bulunamadı';
+    $aktif_sayfa   = 'panel';
+    require 'parcalar/ust.php';
+    ?>
+    <header class="sayfa-basi">
+        <div>
+            <p class="ust-etiket">Defter · Kayıt Kontrolü</p>
+            <h1 class="sayfa-manset">Kayıt <em>bulunamadı</em>.</h1>
+        </div>
+        <a href="index.php" class="dugme dugme-sade">← Panele dön</a>
+    </header>
+    <div class="bildirim bildirim-hata">
+        Geçersiz veya bulunmayan bir kayıt numarası gönderildi ya da bu kayda erişim yetkiniz bulunmuyor.
+    </div>
+    <section class="kagit kart">
+        <div class="bos-durum">
+            <span class="bos-isaret">∅</span>
+            <strong>Bu kayıt görüntülenemedi ve değiştirilmedi.</strong>
+            <span>Yalnızca kendi hesabınıza ait mevcut kayıtları düzenleyebilirsiniz.</span>
+            <a href="index.php" class="dugme dugme-ana">← Panele dön</a>
+        </div>
+    </section>
+    <?php
+    require 'parcalar/alt.php';
     exit;
 }
+
+$kayit_id = (int)$kayit_id;
 
 $kategori_secenekleri = ['Kira & Barınma', 'Gıda & Market', 'Faturalar', 'Abonelikler',
                          'Ulaşım', 'Finans', 'Eğitim & Kitap', 'Sağlık', 'Eğlence & Hobi'];

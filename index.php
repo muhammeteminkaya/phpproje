@@ -70,44 +70,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['islem'])) {
 /* ---------- Verileri veritabanından al ---------- */
 $tum_kayitlar = kayitlari_getir($kullanici_id);
 $ay_listesi   = mevcut_aylar($tum_kayitlar);
+$siralamalar  = siralama_secenekleri();
 
-/* ---------- GET: Dönem (Ay), Filtre ve Arama parametreleri ---------- */
-// Varsayılan olarak içinde bulunduğumuz ayı göster; kullanıcı "tumu" seçerse tüm dönemleri göster
-$secili_ay = isset($_GET['ay']) ? trim($_GET['ay']) : date('Y-m');
+/* ---------- GET: Dönem (Ay), Filtre, Arama ve Sıralama parametreleri ---------- */
+$secili_ay = isset($_GET['ay']) ? trim($_GET['ay']) : 'tumu';
 if ($secili_ay !== 'tumu' && !preg_match('/^\d{4}-\d{2}$/', $secili_ay)) {
-    $secili_ay = date('Y-m');
+    $secili_ay = 'tumu';
 }
 
-// Seçili aya ait kayıtları ayır (üstteki özet kartlar, grafik ve maaş hesabı seçili döneme göre çalışır)
-$donem_kayitlari = [];
-foreach ($tum_kayitlar as $k) {
-    if ($secili_ay === 'tumu' || substr((string)$k['tarih'], 0, 7) === $secili_ay) {
-        $donem_kayitlari[] = $k;
-    }
-}
+// Seçili döneme ait kayıtlar (üstteki özet sayaçlar, grafik ve maaş hesabı için)
+$donem_kayitlari = kayitlari_filtrele($kullanici_id, '', '', '', $secili_ay, 'tarih_azalan');
 
 $filtre_kategori = isset($_GET['kategori']) ? trim($_GET['kategori']) : '';
 $filtre_durum    = isset($_GET['durum']) ? trim($_GET['durum']) : '';
 $arama           = isset($_GET['ara']) ? trim($_GET['ara']) : '';
-$filtre_aktif    = ($filtre_kategori !== '' || $filtre_durum !== '' || $arama !== '' || $secili_ay !== date('Y-m'));
-
-/* ---------- Tablo Filtreleme (foreach + if) ---------- */
-$listelenen = [];
-foreach ($donem_kayitlari as $kayit) {
-    if ($filtre_kategori !== '' && $kayit['kategori'] !== $filtre_kategori) {
-        continue;
-    }
-    if ($filtre_durum !== '' && $kayit['durum'] !== $filtre_durum) {
-        continue;
-    }
-    if ($arama !== '') {
-        $metin = $kayit['baslik'] . ' ' . $kayit['aciklama'];
-        if (mb_stripos($metin, $arama, 0, 'UTF-8') === false) {
-            continue;
-        }
-    }
-    $listelenen[] = $kayit;
+$sirala          = isset($_GET['sirala']) ? trim($_GET['sirala']) : 'tarih_azalan';
+if (!isset($siralamalar[$sirala])) {
+    $sirala = 'tarih_azalan';
 }
+
+$filtre_aktif = ($filtre_kategori !== '' || $filtre_durum !== '' || $arama !== '' || $secili_ay !== 'tumu' || $sirala !== 'tarih_azalan');
+
+/* ---------- MySQL Üzerinden Arama, Filtreleme ve Sıralama ---------- */
+$listelenen = kayitlari_filtrele(
+    $kullanici_id,
+    $arama,
+    $filtre_kategori,
+    $filtre_durum,
+    $secili_ay,
+    $sirala
+);
 
 /* ---------- Hesaplamalar ---------- */
 $ozet          = istatistik_hesapla($donem_kayitlari);
@@ -122,12 +114,13 @@ $kategoriler   = array_unique(array_column($tum_kayitlar, 'kategori'));
 sort($kategoriler);
 $liste_toplami = array_sum(array_column($listelenen, 'tutar'));
 
-// CSV indirme bağlantısı için mevcut filtreleri koru
+// CSV indirme bağlantısı için mevcut filtreleri ve sıralamayı koru
 $indir_sorgu = http_build_query(array_filter([
     'ay'       => $secili_ay,
     'kategori' => $filtre_kategori,
     'durum'    => $filtre_durum,
     'ara'      => $arama,
+    'sirala'   => $sirala,
 ]));
 
 $sayfa_basligi = 'Panel';
@@ -202,6 +195,8 @@ require 'parcalar/ust.php';
     <div class="bildirim bildirim-basari">Kumbara ve birikim hedefi bilgilerin güncellendi.</div>
 <?php elseif (isset($_GET['sifirlandi'])): ?>
     <div class="bildirim bildirim-bilgi">Defter örnek verilere sıfırlandı.</div>
+<?php elseif (isset($_GET['hata']) && $_GET['hata'] === 'bulunamadi'): ?>
+    <div class="bildirim bildirim-hata">Geçersiz veya bulunmayan bir kayıt numarası gönderildi ya da bu kayıt üzerinde işlem yapma yetkiniz yok.</div>
 <?php elseif (isset($_GET['hata'])): ?>
     <div class="bildirim bildirim-hata">İstenen işlem tamamlanamadı. Lütfen tekrar deneyin.</div>
 <?php endif; ?>
@@ -489,7 +484,7 @@ require 'parcalar/ust.php';
     </header>
 
     <div class="defter-govde" id="defterGovde">
-        <!-- Filtre + arama çubuğu (GET) -->
+        <!-- Filtre + arama + sıralama çubuğu (GET) -->
         <div class="defter-filtre-cubuk">
             <form method="GET" action="index.php" class="filtre-formu">
                 <input type="hidden" name="ay" value="<?= guvenli($secili_ay) ?>">
@@ -511,8 +506,14 @@ require 'parcalar/ust.php';
                     <?php endforeach; ?>
                 </select>
 
-                <button type="submit" class="dugme dugme-cizgi">Filtrele</button>
-                <?php if ($filtre_kategori !== '' || $filtre_durum !== '' || $arama !== ''): ?>
+                <select name="sirala" class="girdi girdi-kucuk" aria-label="Sıralama">
+                    <?php foreach ($siralamalar as $kod => $secenek): ?>
+                        <option value="<?= guvenli($kod) ?>" <?= $sirala === $kod ? 'selected' : '' ?>><?= guvenli($secenek['etiket']) ?></option>
+                    <?php endforeach; ?>
+                </select>
+
+                <button type="submit" class="dugme dugme-cizgi">Uygula</button>
+                <?php if ($filtre_kategori !== '' || $filtre_durum !== '' || $arama !== '' || $sirala !== 'tarih_azalan'): ?>
                     <a href="index.php?ay=<?= urlencode($secili_ay) ?>" class="dugme dugme-sade">Temizle</a>
                 <?php endif; ?>
             </form>
@@ -538,10 +539,12 @@ require 'parcalar/ust.php';
                             <td colspan="6">
                                 <div class="bos-durum">
                                     <span class="bos-isaret">∅</span>
-                                    <strong>Bu dönemde kayıt bulunamadı.</strong>
-                                    <span><?= $filtre_aktif ? 'Filtreleri değiştirmeyi veya tüm dönemlere geçmeyi deneyin.' : 'İlk kaydını ekleyerek başla.' ?></span>
+                                    <strong><?= ($arama !== '' || $filtre_kategori !== '' || $filtre_durum !== '') ? 'Arama ve filtre ölçütlerinize uygun kayıt bulunamadı.' : 'Bu dönemde kayıt bulunamadı.' ?></strong>
+                                    <span><?= $filtre_aktif ? 'Arama kelimesini veya filtreleri değiştirmeyi ya da tüm dönemlere geçmeyi deneyin.' : 'İlk kaydını ekleyerek başla.' ?></span>
                                     <div style="display:flex;gap:10px;margin-top:10px">
-                                        <?php if ($secili_ay !== 'tumu'): ?>
+                                        <?php if ($filtre_kategori !== '' || $filtre_durum !== '' || $arama !== ''): ?>
+                                            <a href="index.php?ay=<?= urlencode($secili_ay) ?>" class="dugme dugme-cizgi">Filtreleri temizle</a>
+                                        <?php elseif ($secili_ay !== 'tumu'): ?>
                                             <a href="index.php?ay=tumu" class="dugme dugme-cizgi">Tüm dönemleri göster</a>
                                         <?php endif; ?>
                                         <a href="ekle.php" class="dugme dugme-ana">+ Yeni kayıt</a>
@@ -559,7 +562,7 @@ require 'parcalar/ust.php';
                             <tr class="satir-<?= $durum['sinif'] ?>">
                                 <td class="sutun-tarih">
                                     <span class="tarih-gun"><?= date('d.m', $zaman) ?></span>
-                                    <span class="tarih-yil"><?= date('Y', $zaman) ?></span>
+                                    <span class="tarih-yil"><?= date('Y', $zaman) ?> · #<?= (int)$kayit['id'] ?></span>
                                 </td>
                                 <td>
                                     <div class="kayit-baslik-satir">

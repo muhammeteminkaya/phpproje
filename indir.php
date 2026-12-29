@@ -9,31 +9,14 @@
 
 require_once 'auth.php';
 
-$kayitlar        = kayitlari_getir($kullanici_id);
-$secili_ay       = isset($_GET['ay']) ? trim($_GET['ay']) : '';
+$secili_ay       = isset($_GET['ay']) ? trim($_GET['ay']) : 'tumu';
 $filtre_kategori = isset($_GET['kategori']) ? trim($_GET['kategori']) : '';
 $filtre_durum    = isset($_GET['durum']) ? trim($_GET['durum']) : '';
 $arama           = isset($_GET['ara']) ? trim($_GET['ara']) : '';
+$sirala          = isset($_GET['sirala']) ? trim($_GET['sirala']) : 'tarih_azalan';
 
-$aktarilacak = [];
-$toplam      = 0.0;
-
-foreach ($kayitlar as $k) {
-    if ($secili_ay !== '' && $secili_ay !== 'tumu' && substr($k['tarih'], 0, 7) !== $secili_ay) {
-        continue;
-    }
-    if ($filtre_kategori !== '' && $k['kategori'] !== $filtre_kategori) {
-        continue;
-    }
-    if ($filtre_durum !== '' && $k['durum'] !== $filtre_durum) {
-        continue;
-    }
-    if ($arama !== '' && mb_stripos($k['baslik'] . ' ' . $k['aciklama'], $arama, 0, 'UTF-8') === false) {
-        continue;
-    }
-    $aktarilacak[] = $k;
-    $toplam       += (float)$k['tutar'];
-}
+$aktarilacak = kayitlari_filtrele($kullanici_id, $arama, $filtre_kategori, $filtre_durum, $secili_ay, $sirala);
+$toplam      = array_sum(array_column($aktarilacak, 'tutar'));
 
 $dosya_adi = 'butcetakip_' . $kullanici_adi . '_' . ($secili_ay ?: 'tum_donemler') . '_' . date('Ymd') . '.csv';
 

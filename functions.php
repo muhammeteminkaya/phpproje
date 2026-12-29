@@ -107,12 +107,70 @@ function kullanici_olustur($kullanici_adi, $ad_soyad, $eposta, $sifre, $maas, $l
 }
 
 /**
+ * Kodda önceden belirlenmiş güvenli sıralama seçenekleri (beyaz liste).
+ * Kullanıcıdan gelen 'sirala' parametresi doğrudan SQL'e yazılmaz, bu tablodan seçilir.
+ */
+function siralama_secenekleri() {
+    return [
+        'tarih_azalan' => ['etiket' => 'Tarih (Yeni → Eski)',    'sql' => 'tarih DESC, id DESC'],
+        'tarih_artan'  => ['etiket' => 'Tarih (Eski → Yeni)',    'sql' => 'tarih ASC, id ASC'],
+        'id_azalan'    => ['etiket' => 'Kayıt No (Azalan)',      'sql' => 'id DESC'],
+        'id_artan'     => ['etiket' => 'Kayıt No (Artan)',       'sql' => 'id ASC'],
+        'tutar_azalan' => ['etiket' => 'Tutar (Yüksek → Düşük)', 'sql' => 'tutar DESC, id DESC'],
+        'tutar_artan'  => ['etiket' => 'Tutar (Düşük → Yüksek)', 'sql' => 'tutar ASC, id ASC'],
+    ];
+}
+
+/**
  * Giriş yapan kullanıcının harcama kayıtlarını getirir.
  */
 function kayitlari_getir($kullanici_id) {
-    $sorgu = db()->prepare('SELECT id, baslik, kategori, tutar, aciklama, durum, tarih, odeme_tarihi, tekrarlayan, dekont
-                            FROM harcamalar WHERE kullanici_id = ? ORDER BY tarih DESC, id DESC');
-    $sorgu->execute([$kullanici_id]);
+    return kayitlari_filtrele($kullanici_id);
+}
+
+/**
+ * Arama, kategori/durum/dönem filtresi ve sıralamayı MySQL PDO sorgusuyla uygular.
+ * Kayıt sahipliği WHERE kullanici_id = ? koşuluyla sunucu tarafında zorunlu tutulur.
+ */
+function kayitlari_filtrele($kullanici_id, $arama = '', $kategori = '', $durum = '', $ay = 'tumu', $sirala = 'tarih_azalan') {
+    $secenekler = siralama_secenekleri();
+    if (!isset($secenekler[$sirala])) {
+        $sirala = 'tarih_azalan';
+    }
+    $order_by = $secenekler[$sirala]['sql'];
+
+    $kosullar     = ['kullanici_id = ?'];
+    $parametreler = [(int)$kullanici_id];
+
+    if ($ay !== '' && $ay !== 'tumu' && preg_match('/^\d{4}-\d{2}$/', $ay)) {
+        $kosullar[]     = "DATE_FORMAT(tarih, '%Y-%m') = ?";
+        $parametreler[] = $ay;
+    }
+
+    if ($kategori !== '') {
+        $kosullar[]     = 'kategori = ?';
+        $parametreler[] = $kategori;
+    }
+
+    if ($durum !== '') {
+        $kosullar[]     = 'durum = ?';
+        $parametreler[] = $durum;
+    }
+
+    if ($arama !== '') {
+        $kosullar[]     = '(baslik LIKE ? OR aciklama LIKE ?)';
+        $aranan         = '%' . $arama . '%';
+        $parametreler[] = $aranan;
+        $parametreler[] = $aranan;
+    }
+
+    $sql = 'SELECT id, baslik, kategori, tutar, aciklama, durum, tarih, odeme_tarihi, tekrarlayan, dekont
+            FROM harcamalar
+            WHERE ' . implode(' AND ', $kosullar) . '
+            ORDER BY ' . $order_by;
+
+    $sorgu = db()->prepare($sql);
+    $sorgu->execute($parametreler);
     $kayitlar = $sorgu->fetchAll();
 
     foreach ($kayitlar as $i => $k) {
