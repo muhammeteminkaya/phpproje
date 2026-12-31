@@ -78,8 +78,8 @@ function csrf_dogrula($gelen_token) {
  * ID'ye göre kullanıcıyı getirir (şifre hash'i hariç).
  */
 function kullanici_getir($id) {
-    $sorgu = db()->prepare('SELECT id, kullanici_adi, ad_soyad, eposta, aylik_maas, aylik_limit,
-                                   hedef_ad, hedef_tutar, hedef_biriken, olusturma
+    $sorgu = db()->prepare('SELECT id, kullanici_adi, ad_soyad, eposta, google_id, eposta_dogrulandi,
+                                   aylik_maas, aylik_limit, hedef_ad, hedef_tutar, hedef_biriken, olusturma
                             FROM kullanicilar WHERE id = ?');
     $sorgu->execute([$id]);
     $kullanici = $sorgu->fetch();
@@ -557,22 +557,22 @@ function durum_bilgisi($durum) {
  */
 function kategori_rengi($kategori) {
     $renkler = [
-        'Kira & Barınma' => '#6d4c7d',
-        'Gıda & Market'  => '#3f7d58',
-        'Faturalar'      => '#b7791f',
-        'Abonelikler'    => '#2f6f8f',
-        'Ulaşım'         => '#3b5ba9',
-        'Finans'         => '#c2410c',
-        'Eğitim & Kitap' => '#8a5a44',
-        'Sağlık'         => '#b04a6b',
-        'Eğlence & Hobi' => '#5b7d2a',
+        'Kira & Barınma' => '#1d3e35',
+        'Gıda & Market'  => '#c46d46',
+        'Faturalar'      => '#6c877a',
+        'Abonelikler'    => '#b88b68',
+        'Ulaşım'         => '#355c52',
+        'Finans'         => '#9d4c36',
+        'Eğitim & Kitap' => '#5b6c5d',
+        'Sağlık'         => '#a86c6c',
+        'Eğlence & Hobi' => '#7a8a58',
     ];
 
     if (isset($renkler[$kategori])) {
         return $renkler[$kategori];
     }
 
-    $yedek = ['#7a6a53', '#4f6d7a', '#8c5e58', '#5e7a5c', '#6b5b95', '#9a7b4f'];
+    $yedek = ['#1d3e35', '#c46d46', '#6c877a', '#b88b68', '#5b6c5d', '#9d4c36'];
     return $yedek[abs(crc32($kategori)) % count($yedek)];
 }
 
@@ -726,5 +726,326 @@ function kumbara_ozeti($kullanici, $ay_sonu_kalan_maas = 0) {
         'yuzde'            => $yuzde,
         'potansiyel'       => $potansiyel,
         'potansiyel_yuzde' => $potansiyel_yuzde,
+    ];
+}
+
+/* =====================================================================
+   6) E-POSTA DOĞRULAMA (OTP), GOOGLE OAUTH VE YENİ PANEL YARDIMCILARI
+   ===================================================================== */
+
+/**
+ * E-posta adresi daha önce kayıtlı mı kontrol eder ($haric_id: kendi hesabını hariç tut).
+ */
+function eposta_var_mi($eposta, $haric_id = 0) {
+    $eposta = mb_strtolower(trim((string)$eposta), 'UTF-8');
+    if ($eposta === '') {
+        return false;
+    }
+    $sorgu = db()->prepare('SELECT COUNT(*) FROM kullanicilar WHERE LOWER(eposta) = ? AND id <> ?');
+    $sorgu->execute([$eposta, (int)$haric_id]);
+    return (int)$sorgu->fetchColumn() > 0;
+}
+
+/**
+ * Google OAuth callback için varsayılan geri dönüş adresini üretir.
+ */
+function google_varsayilan_redirect_uri() {
+    $sema = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+    $dizin = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/');
+    return $sema . '://' . $host . ($dizin !== '' ? $dizin : '') . '/google_callback.php';
+}
+
+/**
+ * Google kimliği veya e-posta adresiyle mevcut kullanıcıyı bulur.
+ * E-posta eşleşirse google_id alanını bağlar ve kullanıcı ID'sini döndürür.
+ */
+function google_kullanici_bul($google_id, $eposta) {
+    $pdo = db();
+
+    $sorgu = $pdo->prepare('SELECT id FROM kullanicilar WHERE google_id = ? LIMIT 1');
+    $sorgu->execute([$google_id]);
+    $id = $sorgu->fetchColumn();
+    if ($id) {
+        return (int)$id;
+    }
+
+    $eposta = mb_strtolower(trim((string)$eposta), 'UTF-8');
+    if ($eposta !== '') {
+        $sorgu = $pdo->prepare('SELECT id FROM kullanicilar WHERE LOWER(eposta) = ? LIMIT 1');
+        $sorgu->execute([$eposta]);
+        $id = $sorgu->fetchColumn();
+        if ($id) {
+            $pdo->prepare('UPDATE kullanicilar SET google_id = ?, eposta_dogrulandi = 1 WHERE id = ?')
+                ->execute([$google_id, (int)$id]);
+            return (int)$id;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Verilen isimden Türkçe karaktersiz, benzersiz bir kullanıcı adı üretir.
+ */
+function benzersiz_kullanici_adi_uret($temel_ad) {
+    $harita = [
+        'ç' => 'c', 'ğ' => 'g', 'ı' => 'i', 'ö' => 'o', 'ş' => 's', 'ü' => 'u',
+        'Ç' => 'c', 'Ğ' => 'g', 'İ' => 'i', 'Ö' => 'o', 'Ş' => 's', 'Ü' => 'u',
+    ];
+    $temiz = strtr(mb_strtolower(trim((string)$temel_ad), 'UTF-8'), $harita);
+    $temiz = preg_replace('/[^a-z0-9_]+/', '_', $temiz);
+    $temiz = trim($temiz, '_');
+    if (strlen($temiz) < 3) {
+        $temiz = 'kullanici';
+    }
+    $temiz = substr($temiz, 0, 24);
+
+    $aday = $temiz;
+    $sayac = 1;
+    while (kullanici_adi_var_mi($aday)) {
+        $aday = substr($temiz, 0, 24) . '_' . $sayac;
+        $sayac++;
+    }
+    return $aday;
+}
+
+/**
+ * 6 haneli tek kullanımlık doğrulama kodu (OTP) üretir ve `eposta_dogrulamalar`
+ * tablosuna şifrelenmiş (password_hash) hâlde 10 dakikalık süreyle kaydeder.
+ */
+function dogrulama_olustur($eposta, $kayit_tipi, $aday_veri) {
+    $pdo    = db();
+    $eposta = mb_strtolower(trim((string)$eposta), 'UTF-8');
+
+    // Süresi geçmiş kayıtları ve aynı e-postaya ait eski bekleyen kodları temizle
+    $pdo->exec('DELETE FROM eposta_dogrulamalar WHERE son_gecerlilik < NOW()');
+    $pdo->prepare('DELETE FROM eposta_dogrulamalar WHERE LOWER(eposta) = ?')->execute([$eposta]);
+
+    $kod   = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+    $token = bin2hex(random_bytes(32));
+    $hash  = password_hash($kod, PASSWORD_DEFAULT);
+    $simdi = date('Y-m-d H:i:s');
+    $son   = date('Y-m-d H:i:s', time() + 600); // 10 dakika
+
+    $sorgu = $pdo->prepare('INSERT INTO eposta_dogrulamalar
+                            (token, eposta, kod_hash, kayit_tipi, aday_veri_json, deneme_sayisi, son_gonderim, son_gecerlilik)
+                            VALUES (?, ?, ?, ?, ?, 0, ?, ?)');
+    $sorgu->execute([
+        $token,
+        $eposta,
+        $hash,
+        $kayit_tipi === 'google' ? 'google' : 'normal',
+        json_encode($aday_veri, JSON_UNESCAPED_UNICODE),
+        $simdi,
+        $son,
+    ]);
+
+    return ['token' => $token, 'kod' => $kod, 'son_gecerlilik' => $son];
+}
+
+/**
+ * Token'a göre bekleyen e-posta doğrulama kaydını döndürür.
+ */
+function dogrulama_getir($token) {
+    if (!is_string($token) || strlen($token) < 32) {
+        return null;
+    }
+    $sorgu = db()->prepare('SELECT * FROM eposta_dogrulamalar WHERE token = ? LIMIT 1');
+    $sorgu->execute([$token]);
+    $satir = $sorgu->fetch();
+    return $satir ?: null;
+}
+
+/**
+ * 60 saniye bekleme (rate-limit) kontrolüyle yeni doğrulama kodu üretip günceller.
+ */
+function dogrulama_yeniden_gonder($token) {
+    $kayit = dogrulama_getir($token);
+    if (!$kayit) {
+        return ['ok' => false, 'bekle' => 0, 'hata' => 'Doğrulama oturumu bulunamadı. Lütfen tekrar kayıt olun.'];
+    }
+
+    $gecen = time() - strtotime($kayit['son_gonderim']);
+    if ($gecen < 60) {
+        return ['ok' => false, 'bekle' => 60 - $gecen, 'hata' => 'Yeni kod istemek için ' . (60 - $gecen) . ' saniye bekleyin.'];
+    }
+
+    $yeni_kod = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+    $hash     = password_hash($yeni_kod, PASSWORD_DEFAULT);
+    $simdi    = date('Y-m-d H:i:s');
+    $son      = date('Y-m-d H:i:s', time() + 600);
+
+    db()->prepare('UPDATE eposta_dogrulamalar
+                   SET kod_hash = ?, deneme_sayisi = 0, son_gonderim = ?, son_gecerlilik = ?
+                   WHERE id = ?')
+        ->execute([$hash, $simdi, $son, (int)$kayit['id']]);
+
+    $aday = json_decode($kayit['aday_veri_json'], true) ?: [];
+    return [
+        'ok'       => true,
+        'kod'      => $yeni_kod,
+        'eposta'   => $kayit['eposta'],
+        'ad_soyad' => $aday['ad_soyad'] ?? 'Kullanıcı',
+    ];
+}
+
+/**
+ * Kullanıcının girdiği 6 haneli kodu doğrular; doğruysa `kullanicilar` tablosuna
+ * kalıcı hesabı oluşturur ve geçici doğrulama kaydını siler.
+ */
+function dogrulama_onayla($token, $girilen_kod) {
+    $pdo   = db();
+    $kayit = dogrulama_getir($token);
+    if (!$kayit) {
+        return ['ok' => false, 'hata' => 'Doğrulama oturumu bulunamadı veya süresi doldu. Lütfen tekrar kayıt olun.'];
+    }
+
+    if (strtotime($kayit['son_gecerlilik']) < time()) {
+        $pdo->prepare('DELETE FROM eposta_dogrulamalar WHERE id = ?')->execute([(int)$kayit['id']]);
+        return ['ok' => false, 'hata' => 'Doğrulama kodunun süresi doldu. Lütfen yeniden kayıt olun.'];
+    }
+
+    if ((int)$kayit['deneme_sayisi'] >= 5) {
+        $pdo->prepare('DELETE FROM eposta_dogrulamalar WHERE id = ?')->execute([(int)$kayit['id']]);
+        return ['ok' => false, 'hata' => 'Çok fazla hatalı deneme yapıldı. Güvenlik nedeniyle kod iptal edildi.'];
+    }
+
+    $kod = preg_replace('/\D/', '', (string)$girilen_kod);
+    if (strlen($kod) !== 6) {
+        return ['ok' => false, 'hata' => 'Lütfen 6 haneli doğrulama kodunun tamamını girin.'];
+    }
+
+    if (!password_verify($kod, $kayit['kod_hash'])) {
+        $yeni_deneme = (int)$kayit['deneme_sayisi'] + 1;
+        $pdo->prepare('UPDATE eposta_dogrulamalar SET deneme_sayisi = ? WHERE id = ?')
+            ->execute([$yeni_deneme, (int)$kayit['id']]);
+        $kalan = max(0, 5 - $yeni_deneme);
+        if ($kalan === 0) {
+            $pdo->prepare('DELETE FROM eposta_dogrulamalar WHERE id = ?')->execute([(int)$kayit['id']]);
+            return ['ok' => false, 'hata' => '5 kez hatalı kod girildi. Güvenlik nedeniyle kayıt iptal edildi.'];
+        }
+        return ['ok' => false, 'hata' => 'Doğrulama kodu hatalı. Kalan deneme hakkı: ' . $kalan];
+    }
+
+    $aday = json_decode($kayit['aday_veri_json'], true);
+    if (!is_array($aday)) {
+        return ['ok' => false, 'hata' => 'Kayıt bilgileri okunamadı. Lütfen yeniden kayıt olun.'];
+    }
+
+    $eposta = mb_strtolower(trim($kayit['eposta']), 'UTF-8');
+    if (eposta_var_mi($eposta)) {
+        $pdo->prepare('DELETE FROM eposta_dogrulamalar WHERE id = ?')->execute([(int)$kayit['id']]);
+        return ['ok' => false, 'hata' => 'Bu e-posta adresi zaten başka bir hesapta kullanılıyor. Giriş yapabilirsiniz.'];
+    }
+
+    $kadi = $aday['kullanici_adi'] ?? benzersiz_kullanici_adi_uret(explode('@', $eposta)[0]);
+    if (kullanici_adi_var_mi($kadi)) {
+        $kadi = benzersiz_kullanici_adi_uret($kadi);
+    }
+
+    $sifre_hash = $aday['sifre_hash'] ?? password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT);
+    $google_id  = $aday['google_id'] ?? null;
+    $ad_soyad   = $aday['ad_soyad'] ?? $kadi;
+    $maas       = (float)($aday['aylik_maas'] ?? 0);
+    $limit      = (float)($aday['aylik_limit'] ?? 0);
+
+    $ekle = $pdo->prepare('INSERT INTO kullanicilar
+                           (kullanici_adi, ad_soyad, eposta, google_id, eposta_dogrulandi, sifre_hash, aylik_maas, aylik_limit)
+                           VALUES (?, ?, ?, ?, 1, ?, ?, ?)');
+    $ekle->execute([$kadi, $ad_soyad, $eposta, $google_id ?: null, $sifre_hash, $maas, $limit]);
+    $yeni_id = (int)$pdo->lastInsertId();
+
+    $pdo->prepare('DELETE FROM eposta_dogrulamalar WHERE id = ?')->execute([(int)$kayit['id']]);
+
+    return ['ok' => true, 'kullanici_id' => $yeni_id];
+}
+
+/**
+ * En son harcama tarihinden bugüne (veya ay içindeki) ardışık harcamasız gün sayısını döndürür.
+ */
+function harcamasiz_gun_sayisi($kayitlar) {
+    $bugun = date('Y-m-d');
+    $gunler = [];
+    foreach ($kayitlar as $k) {
+        if (!empty($k['tarih']) && $k['tarih'] <= $bugun) {
+            $gunler[$k['tarih']] = true;
+        }
+    }
+    $seri = 0;
+    for ($i = 0; $i < 60; $i++) {
+        $tarih = date('Y-m-d', strtotime('-' . $i . ' days'));
+        if (isset($gunler[$tarih])) {
+            break;
+        }
+        $seri++;
+    }
+    return min($seri, 30);
+}
+
+/**
+ * Mini sparkline sütun grafikleri için son $adet kaydın normalize yüzdelerini döndürür.
+ */
+function son_gunler_dagilimi($kayitlar, $adet = 7) {
+    $tutarlar = array_map(function ($k) {
+        return (float)$k['tutar'];
+    }, array_slice($kayitlar, 0, $adet));
+    $tutarlar = array_reverse($tutarlar);
+
+    while (count($tutarlar) < $adet) {
+        array_unshift($tutarlar, 0.0);
+    }
+
+    $maks = max(1, max($tutarlar));
+    $sonuc = [];
+    foreach ($tutarlar as $t) {
+        $sonuc[] = $t > 0 ? max(18, (int)round(($t / $maks) * 100)) : 14;
+    }
+    return $sonuc;
+}
+
+/**
+ * rapor.php için seçili ayın (YYYY-MM) takvim ısı haritası verisini döndürür.
+ */
+function aylik_takvim_verisi($kayitlar, $yil_ay) {
+    if (!preg_match('/^\d{4}-\d{2}$/', (string)$yil_ay)) {
+        $yil_ay = date('Y-m');
+    }
+
+    $baslangic = strtotime($yil_ay . '-01');
+    $gun_sayisi = (int)date('t', $baslangic);
+    // Pazartesi = 1 .. Pazar = 7
+    $ilk_bosluk = (int)date('N', $baslangic) - 1;
+
+    $gunluk = [];
+    foreach ($kayitlar as $k) {
+        if (substr((string)$k['tarih'], 0, 7) === $yil_ay) {
+            $gun = (int)date('j', strtotime($k['tarih']));
+            $gunluk[$gun] = ($gunluk[$gun] ?? 0.0) + (float)$k['tutar'];
+        }
+    }
+
+    $harcamasiz = 0;
+    $gunler = [];
+    for ($g = 1; $g <= $gun_sayisi; $g++) {
+        $t = $gunluk[$g] ?? 0.0;
+        if ($t == 0) {
+            $harcamasiz++;
+        }
+        $tarih_str = $yil_ay . '-' . str_pad((string)$g, 2, '0', STR_PAD_LEFT);
+        $gunler[] = [
+            'gun'    => $g,
+            'tarih'  => $tarih_str,
+            'tutar'  => $t,
+            'bugun'  => ($tarih_str === date('Y-m-d')),
+        ];
+    }
+
+    return [
+        'yil_ay'       => $yil_ay,
+        'ilk_bosluk'   => $ilk_bosluk,
+        'gunler'       => $gunler,
+        'harcamasiz'   => $harcamasiz,
+        'harcamali'    => $gun_sayisi - $harcamasiz,
     ];
 }

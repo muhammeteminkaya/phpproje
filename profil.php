@@ -252,7 +252,6 @@ require 'parcalar/ust.php';
                 <span>Hesap açılışı</span>
                 <span><?= tarih_formati($aktif_kullanici['olusturma']) ?></span>
             </div>
-            <div class="fis-barkod" aria-hidden="true"></div>
         </div>
     </aside>
 

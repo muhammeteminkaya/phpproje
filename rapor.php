@@ -1,9 +1,6 @@
 <?php
 /**
- * BütçeTakip — Kategori ve Dönem Raporu (rapor.php)
- *
- * kategori_dagilimi(), istatistik_hesapla() ve ay_karsilastir() fonksiyonlarının
- * sonuçlarını tablo ve yatay çubuklar halinde gösterir. Grafikler tamamen PHP + CSS ile çizilir.
+ * BütçeTakip — Kategori, Dönem Raporu ve Aylık Harcama Takvimi (rapor.php)
  */
 
 require_once 'auth.php';
@@ -16,18 +13,13 @@ if ($secili_ay !== 'tumu' && !preg_match('/^\d{4}-\d{2}$/', $secili_ay)) {
     $secili_ay = 'tumu';
 }
 
-$kayitlar = [];
-foreach ($tum_kayitlar as $k) {
-    if ($secili_ay === 'tumu' || substr((string)$k['tarih'], 0, 7) === $secili_ay) {
-        $kayitlar[] = $k;
-    }
-}
+$kayitlar = kayitlari_filtrele($kullanici_id, '', '', '', $secili_ay, 'tarih_azalan');
+$ozet     = istatistik_hesapla($kayitlar);
+$dagilim  = kategori_dagilimi($kayitlar);
+$kiyas    = ay_karsilastir($tum_kayitlar, $secili_ay === 'tumu' ? date('Y-m') : $secili_ay);
+$takvim   = aylik_takvim_verisi($tum_kayitlar, $secili_ay === 'tumu' ? date('Y-m') : $secili_ay);
+$seri     = harcamasiz_gun_sayisi($tum_kayitlar);
 
-$ozet    = istatistik_hesapla($kayitlar);
-$dagilim = kategori_dagilimi($kayitlar);
-$kiyas   = ay_karsilastir($tum_kayitlar, $secili_ay === 'tumu' ? date('Y-m') : $secili_ay);
-
-// En büyük tek harcama (foreach ile en büyüğü bulma)
 $en_buyuk = null;
 foreach ($kayitlar as $kayit) {
     if ($en_buyuk === null || $kayit['tutar'] > $en_buyuk['tutar']) {
@@ -39,7 +31,6 @@ $ortalama     = $ozet['toplam_kayit'] > 0 ? $ozet['toplam_tutar'] / $ozet['topla
 $ilk_kategori = array_key_first($dagilim);
 $en_yuksek    = $ilk_kategori !== null ? $dagilim[$ilk_kategori]['toplam'] : 0;
 
-// Durum dağılımı yüzdeleri (yığılmış çubuk için)
 $durum_parcalari = [];
 if ($ozet['toplam_tutar'] > 0) {
     $durum_parcalari = [
@@ -52,47 +43,93 @@ if ($ozet['toplam_tutar'] > 0) {
     }
 }
 
-$sayfa_basligi = 'Rapor';
+$sayfa_basligi = 'Rapor & Takvim';
 $aktif_sayfa   = 'rapor';
 require 'parcalar/ust.php';
 ?>
 
 <header class="sayfa-basi">
     <div>
-        <p class="ust-etiket">Defter · Rapor · <?= guvenli(ay_etiketi($secili_ay)) ?></p>
-        <h1 class="sayfa-manset">Rakamların <em>anlattıkları</em>.</h1>
+        <h1 class="sayfa-manset">Rapor &amp; <em>harcama takvimi</em></h1>
+        <p class="sayfa-alt-not">Dönem: <?= guvenli(ay_etiketi($secili_ay)) ?> · <?= $ozet['toplam_kayit'] ?> işlem inceleniyor.</p>
     </div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap">
-        <a href="indir.php?ay=<?= urlencode($secili_ay) ?>" class="dugme dugme-cizgi">⬇ Excel (CSV) indir</a>
-        <button type="button" class="dugme dugme-cizgi" onclick="window.print()">Yazdır</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <a href="indir.php?ay=<?= urlencode($secili_ay) ?>" class="dugme dugme-cizgi">⬇ CSV indir</a>
+        <button type="button" class="dugme dugme-ana" onclick="window.print()">Yazdır</button>
     </div>
 </header>
 
-<!-- DÖNEM / AY SEÇİCİ -->
-<section class="donem-cubuk kagit">
-    <div class="donem-sol">
-        <span class="ust-etiket">Rapor dönemi:</span>
-        <div class="donem-dugmeler">
-            <a href="rapor.php?ay=tumu" class="donem-etiket <?= $secili_ay === 'tumu' ? 'aktif' : '' ?>">
-                Tüm Dönemler (<?= count($tum_kayitlar) ?>)
+<!-- HAP DÖNEM SEÇİCİ -->
+<section class="kagit" style="padding:14px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+    <div class="hap-filtreler">
+        <a href="rapor.php?ay=tumu" class="hap-cip <?= $secili_ay === 'tumu' ? 'aktif' : '' ?>">
+            Tüm Dönemler <span class="hap-sayac"><?= count($tum_kayitlar) ?></span>
+        </a>
+        <?php foreach ($ay_listesi as $ym): ?>
+            <a href="rapor.php?ay=<?= urlencode($ym) ?>" class="hap-cip <?= $secili_ay === $ym ? 'aktif' : '' ?>">
+                <?= guvenli(ay_etiketi($ym)) ?>
             </a>
-            <?php foreach ($ay_listesi as $ym): ?>
-                <a href="rapor.php?ay=<?= urlencode($ym) ?>"
-                   class="donem-etiket <?= $secili_ay === $ym ? 'aktif' : '' ?>">
-                    <?= guvenli(ay_etiketi($ym)) ?>
-                </a>
-            <?php endforeach; ?>
-        </div>
+        <?php endforeach; ?>
     </div>
 
-    <div class="donem-sag">
-        <?php if ($kiyas['onceki_toplam'] > 0): ?>
-            <?php $artis = $kiyas['fark_tutar'] > 0; ?>
-            <span class="kiyas-rozet <?= $artis ? 'artis' : 'azalis' ?>">
-                <?= guvenli(ay_etiketi($kiyas['secili_ay'])) ?> vs <?= guvenli(ay_etiketi($kiyas['onceki_ay'])) ?>:
-                <strong><?= $artis ? '▲ %' . abs($kiyas['fark_yuzde']) . ' artış' : '▼ %' . abs($kiyas['fark_yuzde']) . ' tasarruf' ?></strong>
-            </span>
-        <?php endif; ?>
+    <?php if ($kiyas['onceki_toplam'] > 0): ?>
+        <?php $artis = $kiyas['fark_tutar'] > 0; ?>
+        <span class="kiyas-rozet <?= $artis ? 'artis' : 'azalis' ?>">
+            <?= guvenli(ay_etiketi($kiyas['secili_ay'])) ?> vs <?= guvenli(ay_etiketi($kiyas['onceki_ay'])) ?>:
+            <strong><?= $artis ? '▲ %' . abs($kiyas['fark_yuzde']) . ' artış' : '▼ %' . abs($kiyas['fark_yuzde']) . ' tasarruf' ?></strong>
+        </span>
+    <?php endif; ?>
+</section>
+
+<!-- AYLIK HARCAMA TAKVİMİ (EAVORA Trackers esintili) -->
+<section class="kagit kart">
+    <header class="kart-basi">
+        <div>
+            <h2 class="kart-baslik">Aylık harcama takvimi</h2>
+            <span class="kucuk-not"><?= guvenli(ay_etiketi($takvim['yil_ay'])) ?> — harcama yapılan ve sakin geçen günler</span>
+        </div>
+        <span class="ince-etiket"><?= $takvim['harcamali'] ?> harcamalı · <?= $takvim['harcamasiz'] ?> sakin gün</span>
+    </header>
+
+    <div class="takvim-kart-izgara">
+        <div>
+            <div class="takvim-basliklar">
+                <span>Pzt</span><span>Sal</span><span>Çar</span><span>Per</span><span>Cum</span><span>Cmt</span><span>Paz</span>
+            </div>
+            <div class="takvim-gunler">
+                <?php for ($b = 0; $b < $takvim['ilk_bosluk']; $b++): ?>
+                    <div class="takvim-hucre bos"></div>
+                <?php endfor; ?>
+
+                <?php foreach ($takvim['gunler'] as $g):
+                    $sinif = $g['tutar'] > 0 ? 'harcamali' : 'sakin';
+                    if ($g['bugun']) $sinif .= ' bugun';
+                ?>
+                    <div class="takvim-hucre <?= $sinif ?>" title="<?= guvenli($g['tarih']) ?>: <?= para_formati($g['tutar']) ?>">
+                        <strong><?= $g['gun'] ?></strong>
+                        <small><?= $g['tutar'] > 0 ? number_format($g['tutar'], 0, ',', '.') . '₺' : 'Sakin' ?></small>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+            <div class="takvim-lejant">
+                <span><i style="background:var(--yesil-koyu)"></i>Harcamasız (sakin) gün</span>
+                <span><i style="background:var(--bakir-soft);border:1px solid var(--bakir)"></i>Harcama yapılan gün</span>
+            </div>
+        </div>
+
+        <aside class="takvim-seri-kutu">
+            <div>
+                <span class="hero-ust-etiket">Ardışık Sakin Gün</span>
+                <div class="takvim-seri-sayi"><?= $seri ?></div>
+                <p style="font-size:13px;color:rgba(244,241,234,.78);margin-top:6px">
+                    <?= $seri === 0 ? 'Bugün bir harcama kaydı işlendi.' : 'Son harcamadan bu yana ' . $seri . ' gündür bütçeni koruyorsun.' ?>
+                </p>
+            </div>
+            <div style="border-top:1px solid rgba(244,241,234,.18);padding-top:12px;font-family:var(--mono);font-size:11.5px;color:rgba(244,241,234,.82)">
+                Bu ay sakin gün: <strong><?= $takvim['harcamasiz'] ?></strong><br>
+                Bu ay işlem günü: <strong><?= $takvim['harcamali'] ?></strong>
+            </div>
+        </aside>
     </div>
 </section>
 
@@ -101,7 +138,7 @@ require 'parcalar/ust.php';
         <div class="bos-durum">
             <span class="bos-isaret">∅</span>
             <strong>Bu dönemde raporlanacak kayıt yok.</strong>
-            <div style="display:flex;gap:10px;margin-top:10px">
+            <div style="display:flex;gap:10px;margin-top:8px">
                 <?php if ($secili_ay !== 'tumu'): ?>
                     <a href="rapor.php?ay=tumu" class="dugme dugme-cizgi">Tüm dönemleri göster</a>
                 <?php endif; ?>
@@ -130,17 +167,16 @@ require 'parcalar/ust.php';
     </article>
 </section>
 
-<!-- DURUM DAĞILIMI -->
+<!-- ÖDEME DURUMU -->
 <section class="kagit kart">
     <header class="kart-basi">
-        <h2 class="kart-baslik">Ödeme durumu</h2>
+        <h2 class="kart-baslik">Ödeme durumu dağılımı</h2>
         <span class="ince-etiket">Toplam <?= para_formati($ozet['toplam_tutar']) ?></span>
     </header>
     <div class="yigin-cubuk">
         <?php foreach ($durum_parcalari as $anahtar => $parca): ?>
             <?php if ($parca['yuzde'] > 0): ?>
-                <span class="yigin-parca <?= $anahtar ?>" style="width: <?= $parca['yuzde'] ?>%"
-                      title="<?= $parca['ad'] ?>: %<?= $parca['yuzde'] ?>"></span>
+                <span class="yigin-parca <?= $anahtar ?>" style="width: <?= $parca['yuzde'] ?>%" title="<?= $parca['ad'] ?>: %<?= $parca['yuzde'] ?>"></span>
             <?php endif; ?>
         <?php endforeach; ?>
     </div>
@@ -154,11 +190,11 @@ require 'parcalar/ust.php';
 <!-- KATEGORİ TABLOSU -->
 <section class="kagit defter">
     <header class="defter-basi">
-        <h2 class="kart-baslik">Kategorilere göre</h2>
+        <h2 class="kart-baslik">Kategorilere göre dağılım</h2>
         <span class="kucuk-not"><?= count($dagilim) ?> kategori · <?= guvenli(ay_etiketi($secili_ay)) ?></span>
     </header>
     <div class="tablo-kaydir">
-        <table class="defter-tablo rapor-tablo">
+        <table class="defter-tablo">
             <thead>
                 <tr>
                     <th>Kategori</th>
@@ -174,7 +210,6 @@ require 'parcalar/ust.php';
                         <td class="sag tutar"><?= $bilgi['adet'] ?></td>
                         <td class="cubuk-sutun">
                             <span class="yatay-cubuk">
-                                <!-- Çubuk uzunluğu en yüksek kategoriye göre oranlanır -->
                                 <span style="width: <?= $en_yuksek > 0 ? round($bilgi['toplam'] / $en_yuksek * 100) : 0 ?>%; background: <?= kategori_rengi($kat) ?>"></span>
                             </span>
                             <small>%<?= $bilgi['yuzde'] ?></small>
@@ -188,7 +223,7 @@ require 'parcalar/ust.php';
                     <td>Genel toplam</td>
                     <td class="sag tutar"><?= $ozet['toplam_kayit'] ?></td>
                     <td></td>
-                    <td class="sag"><span class="tutar cift-cizgi"><?= para_formati($ozet['toplam_tutar']) ?></span></td>
+                    <td class="sag"><span class="tutar"><?= para_formati($ozet['toplam_tutar']) ?></span></td>
                 </tr>
             </tfoot>
         </table>

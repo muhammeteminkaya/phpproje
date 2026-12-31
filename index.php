@@ -2,14 +2,11 @@
 /**
  * BütçeTakip — Ana Panel (index.php)
  *
- * Bu sayfada:
- *   - Giriş kontrolü (auth.php) ve MySQL'den kayıtların okunması
- *   - Dönem / Ay Seçici (?ay=YYYY-MM veya tumu) ve geçen ayla karşılaştırma
- *   - Maaş & ay sonu kalan gelir kartı + özet sayaçlar + aylık limit çubuğu
- *   - Kumbara / Birikim Hedefi kartı (ilerleme çubuğu + hızlı para ekleme + hedef düzenleme)
- *   - Kategori halka grafiği (PHP ile hesaplanan SVG) + Yaklaşan ödemeler
- *   - Kayıt defteri: GET filtre + arama, Sabit giderleri aktarma, Excel (CSV) indirme,
- *     düzenleme (duzenle.php), dekont görüntüleme, küçültme/kompakt görünüm, tıklanabilir durum menüsü
+ * Botanik Finans arayüzü ile:
+ *   - Koyu çam yeşili interaktif Bütçe & Kumbara Kokpiti (aylık birikim kaydırıcısı + canlı SVG hedef çizgisi + kemer dolum)
+ *   - 4'lü birleşik sparkline KPI bandı (Maaş/Kalan, Dönem Gideri, Ödenen, Harcamasız Gün / Bekleyen) + limit çubuğu
+ *   - En çok harcanan 4 kategori için kemerli dolum kavanozları + Yaklaşan ödemeler
+ *   - Hap (pill) dönem & durum filtreli Kayıt Defteri (MySQL PDO arama, filtre, beyaz listeli sıralama, sabit gider, CSV, düzenle/sil)
  */
 
 require_once 'auth.php';
@@ -23,14 +20,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['islem'])) {
 
     $islem = $_POST['islem'];
 
-    // 1) Örnek verilere sıfırlama
     if ($islem === 'sifirla') {
         ornek_verileri_yukle($kullanici_id, $kullanici_adi);
         header('Location: index.php?sifirlandi=1');
         exit;
     }
 
-    // 2) Tekrarlayan (sabit) giderleri seçili aya aktarma
     if ($islem === 'tekrarlayan_aktar') {
         $hedef_ay = trim($_POST['hedef_ay'] ?? date('Y-m'));
         if (!preg_match('/^\d{4}-\d{2}$/', $hedef_ay)) {
@@ -41,10 +36,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['islem'])) {
         exit;
     }
 
-    // 3) Kumbara / birikim hedefi güncelleme veya hızlı para ekleme
     if ($islem === 'kumbara_guncelle') {
-        $mevcut_ad      = $aktif_kullanici['hedef_ad'] ?? 'Acil Durum & Tatil Fonu';
-        $mevcut_hedef   = (float)($aktif_kullanici['hedef_tutar'] ?? 35000);
+        $mevcut_ad      = $aktif_kullanici['hedef_ad'] ?? 'Yeni Bilgisayar & Birikim';
+        $mevcut_hedef   = (float)($aktif_kullanici['hedef_tutar'] ?? 30000);
         $mevcut_biriken = (float)($aktif_kullanici['hedef_biriken'] ?? 0);
 
         if (isset($_POST['hizli_ekle'])) {
@@ -72,13 +66,12 @@ $tum_kayitlar = kayitlari_getir($kullanici_id);
 $ay_listesi   = mevcut_aylar($tum_kayitlar);
 $siralamalar  = siralama_secenekleri();
 
-/* ---------- GET: Dönem (Ay), Filtre, Arama ve Sıralama parametreleri ---------- */
+/* ---------- GET: Dönem (Ay), Filtre, Arama ve Sıralama ---------- */
 $secili_ay = isset($_GET['ay']) ? trim($_GET['ay']) : 'tumu';
 if ($secili_ay !== 'tumu' && !preg_match('/^\d{4}-\d{2}$/', $secili_ay)) {
     $secili_ay = 'tumu';
 }
 
-// Seçili döneme ait kayıtlar (üstteki özet sayaçlar, grafik ve maaş hesabı için)
 $donem_kayitlari = kayitlari_filtrele($kullanici_id, '', '', '', $secili_ay, 'tarih_azalan');
 
 $filtre_kategori = isset($_GET['kategori']) ? trim($_GET['kategori']) : '';
@@ -91,30 +84,32 @@ if (!isset($siralamalar[$sirala])) {
 
 $filtre_aktif = ($filtre_kategori !== '' || $filtre_durum !== '' || $arama !== '' || $secili_ay !== 'tumu' || $sirala !== 'tarih_azalan');
 
-/* ---------- MySQL Üzerinden Arama, Filtreleme ve Sıralama ---------- */
-$listelenen = kayitlari_filtrele(
-    $kullanici_id,
-    $arama,
-    $filtre_kategori,
-    $filtre_durum,
-    $secili_ay,
-    $sirala
-);
+$listelenen = kayitlari_filtrele($kullanici_id, $arama, $filtre_kategori, $filtre_durum, $secili_ay, $sirala);
 
 /* ---------- Hesaplamalar ---------- */
-$ozet          = istatistik_hesapla($donem_kayitlari);
-$dagilim       = kategori_dagilimi($donem_kayitlari);
-$yaklasanlar   = yaklasan_odemeler($donem_kayitlari, 4);
-$harcanan      = $ozet['odenen_tutar'] + $ozet['odenecek_tutar'];
-$limit         = limit_durumu($harcanan, $aktif_kullanici['aylik_limit']);
-$maas_tablo    = maas_ozeti($aktif_kullanici['aylik_maas'], $ozet['odenen_tutar'], $ozet['odenecek_tutar']);
-$kiyas         = ay_karsilastir($tum_kayitlar, $secili_ay === 'tumu' ? date('Y-m') : $secili_ay);
-$kumbara       = kumbara_ozeti($aktif_kullanici, $maas_tablo['kalan']);
-$kategoriler   = array_unique(array_column($tum_kayitlar, 'kategori'));
+$ozet           = istatistik_hesapla($donem_kayitlari);
+$dagilim        = kategori_dagilimi($donem_kayitlari);
+$yaklasanlar    = yaklasan_odemeler($donem_kayitlari, 4);
+$harcanan       = $ozet['odenen_tutar'] + $ozet['odenecek_tutar'];
+$limit          = limit_durumu($harcanan, $aktif_kullanici['aylik_limit']);
+$maas_tablo     = maas_ozeti($aktif_kullanici['aylik_maas'], $ozet['odenen_tutar'], $ozet['odenecek_tutar']);
+$kiyas          = ay_karsilastir($tum_kayitlar, $secili_ay === 'tumu' ? date('Y-m') : $secili_ay);
+$kumbara        = kumbara_ozeti($aktif_kullanici, $maas_tablo['kalan']);
+$harcamasiz     = harcamasiz_gun_sayisi($tum_kayitlar);
+$spark_tutarlar = son_gunler_dagilimi($donem_kayitlari, 6);
+$spark_odenen   = son_gunler_dagilimi(array_values(array_filter($donem_kayitlari, fn($r) => $r['durum'] === 'Ödendi')), 6);
+$kategoriler    = array_unique(array_column($tum_kayitlar, 'kategori'));
 sort($kategoriler);
-$liste_toplami = array_sum(array_column($listelenen, 'tutar'));
+$liste_toplami  = array_sum(array_column($listelenen, 'tutar'));
 
-// CSV indirme bağlantısı için mevcut filtreleri ve sıralamayı koru
+// Varsayılan aylık kumbara katkısı (kaydırıcı başlangıcı)
+$varsayilan_aylik_birikim = max(500, min(15000, (int)(round(max(1000, $maas_tablo['kalan'] * 0.5) / 250) * 250)));
+
+// Kavanoz kartları için en çok harcanan 4 kategori ve semboller
+$kavanoz_renkler = ['#1d3e35', '#c46d46', '#7c9689', '#b8947e'];
+$ilk_dort = array_slice($dagilim, 0, 4, true);
+
+// CSV bağlantısı için mevcut filtreler
 $indir_sorgu = http_build_query(array_filter([
     'ay'       => $secili_ay,
     'kategori' => $filtre_kategori,
@@ -128,54 +123,25 @@ $aktif_sayfa   = 'panel';
 require 'parcalar/ust.php';
 ?>
 
-<!-- SAYFA BAŞI -->
+<!-- SAYFA BAŞLIĞI -->
 <header class="sayfa-basi">
     <div>
-        <p class="ust-etiket"><?= guvenli(uzun_tarih()) ?> · <?= guvenli(ay_etiketi($secili_ay)) ?></p>
-        <h1 class="sayfa-manset"><?= guvenli(selamlama()) ?>, <em><?= guvenli($aktif_kullanici['ilk_ad']) ?></em>.</h1>
+        <h1 class="sayfa-manset"><?= guvenli(selamlama()) ?>, <em><?= guvenli($aktif_kullanici['ilk_ad']) ?></em></h1>
+        <p class="sayfa-alt-not">
+            Bu görünümde <?= $ozet['toplam_kayit'] ?> kayıt listeleniyor · <?= $ozet['odenecek_adet'] ?> bekleyen ödeme mevcut.
+        </p>
     </div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
         <a href="profil.php" class="dugme dugme-cizgi">Maaş &amp; Profil</a>
-        <a href="ekle.php" class="dugme dugme-ana">+ Yeni kayıt</a>
+        <a href="ekle.php" class="dugme dugme-ana">+ Yeni harcama</a>
     </div>
 </header>
 
-<!-- DÖNEM / AY SEÇİCİ & GEÇEN AY KARŞILAŞTIRMASI -->
-<section class="donem-cubuk kagit">
-    <div class="donem-sol">
-        <span class="ust-etiket">Dönem:</span>
-        <div class="donem-dugmeler">
-            <?php foreach ($ay_listesi as $ym): ?>
-                <a href="index.php?ay=<?= urlencode($ym) ?>"
-                   class="donem-etiket <?= $secili_ay === $ym ? 'aktif' : '' ?>">
-                    <?= guvenli(ay_etiketi($ym)) ?>
-                </a>
-            <?php endforeach; ?>
-            <a href="index.php?ay=tumu" class="donem-etiket <?= $secili_ay === 'tumu' ? 'aktif' : '' ?>">
-                Tüm Dönemler (<?= count($tum_kayitlar) ?>)
-            </a>
-        </div>
-    </div>
-
-    <div class="donem-sag">
-        <?php if ($kiyas['onceki_toplam'] > 0): ?>
-            <?php $artis = $kiyas['fark_tutar'] > 0; ?>
-            <span class="kiyas-rozet <?= $artis ? 'artis' : 'azalis' ?>">
-                <?= guvenli(ay_etiketi($kiyas['onceki_ay'])) ?> ayına göre
-                <strong><?= $artis ? '▲ %' . abs($kiyas['fark_yuzde']) . ' daha fazla' : '▼ %' . abs($kiyas['fark_yuzde']) . ' tasarruf' ?></strong>
-                (<?= para_formati($kiyas['onceki_toplam']) ?> → <?= para_formati($kiyas['bu_toplam']) ?>)
-            </span>
-        <?php else: ?>
-            <span class="kucuk-not"><?= guvenli(ay_etiketi($kiyas['onceki_ay'])) ?> için karşılaştırma verisi yok.</span>
-        <?php endif; ?>
-    </div>
-</section>
-
 <!-- BİLDİRİMLER -->
 <?php if (isset($_GET['hosgeldin'])): ?>
-    <div class="bildirim bildirim-basari">Giriş başarılı. Defterin veritabanından yüklendi.</div>
+    <div class="bildirim bildirim-basari">Giriş başarılı. Bütçe verilerin MySQL'den yüklendi.</div>
 <?php elseif (isset($_GET['yeni_hesap'])): ?>
-    <div class="bildirim bildirim-basari">Hesabın oluşturuldu! İlk harcamanı ekleyerek başlayabilirsin.</div>
+    <div class="bildirim bildirim-basari">E-postan doğrulandı ve hesabın oluşturuldu! İlk harcamanı ekleyerek başlayabilirsin.</div>
 <?php elseif (isset($_GET['eklendi'])): ?>
     <div class="bildirim bildirim-basari">Yeni kayıt veritabanına işlendi.</div>
 <?php elseif (isset($_GET['duzenlendi']) || isset($_GET['guncellendi'])): ?>
@@ -188,8 +154,8 @@ require 'parcalar/ust.php';
     <?php $aktarilan = (int)$_GET['aktarildi']; ?>
     <div class="bildirim <?= $aktarilan > 0 ? 'bildirim-basari' : 'bildirim-bilgi' ?>">
         <?= $aktarilan > 0
-            ? $aktarilan . ' adet tekrarlayan sabit gider bu aya (' . guvenli(ay_etiketi($secili_ay)) . ') Ödenecek olarak aktarıldı.'
-            : 'Tüm sabit giderlerin bu ayda zaten mevcut; mükerrer kayıt eklenmedi.' ?>
+            ? $aktarilan . ' adet tekrarlayan sabit gider ' . guvenli(ay_etiketi($secili_ay)) . ' dönemine Ödenecek olarak aktarıldı.'
+            : 'Tüm sabit giderlerin bu dönemde zaten mevcut; mükerrer kayıt eklenmedi.' ?>
     </div>
 <?php elseif (isset($_GET['kumbara'])): ?>
     <div class="bildirim bildirim-basari">Kumbara ve birikim hedefi bilgilerin güncellendi.</div>
@@ -201,123 +167,84 @@ require 'parcalar/ust.php';
     <div class="bildirim bildirim-hata">İstenen işlem tamamlanamadı. Lütfen tekrar deneyin.</div>
 <?php endif; ?>
 
-<!-- MAAŞ & ÖZET BANDI -->
-<section class="ozet-bandi ozet-bandi-5 kagit">
-    <div class="ozet-ana">
-        <span class="ust-etiket">Aylık Maaş / Gelir <a href="profil.php" class="ince-baglanti" style="margin-left:6px">düzenle</a></span>
-        <strong class="dev-rakam"><?= para_formati($maas_tablo['maas']) ?></strong>
-        <span class="kucuk-not">
-            Ay sonu kalan:
-            <strong class="<?= $maas_tablo['kalan'] < 0 ? 'metin-kirmizi' : '' ?>" style="font-family:var(--mono)">
-                <?= para_formati($maas_tablo['kalan']) ?>
-            </strong>
-            (%<?= $maas_tablo['tasarruf_orani'] ?>)
-        </span>
-    </div>
+<!-- KOYU YEŞİL HERO KOKPİT: KUMBARA PROJEKSİYONU & KEMER DOLUM -->
+<section class="hero-kokpit" aria-label="Kumbara ve birikim hedefi">
+    <!-- Sol: Rakamlar & Aylık Katkı Kaydırıcısı -->
+    <div>
+        <span class="hero-ust-etiket">Birikim Kumbarası</span>
+        <strong class="hero-dev"><?= para_formati($kumbara['biriken']) ?></strong>
+        <span class="hero-alt-bilgi">Hedef: <?= para_formati($kumbara['hedef']) ?> · Kalan <?= para_formati($kumbara['kalan']) ?></span>
 
-    <div class="ozet-kalem">
-        <span class="ust-etiket">Dönem Gideri</span>
-        <strong class="orta-rakam"><?= para_formati($ozet['toplam_tutar']) ?></strong>
-        <span class="kucuk-not"><?= $ozet['toplam_kayit'] ?> kayıt · <?= guvenli(ay_etiketi($secili_ay)) ?></span>
-    </div>
-
-    <div class="ozet-kalem">
-        <span class="ust-etiket"><i class="nokta odendi"></i>Ödenen</span>
-        <strong class="orta-rakam"><?= para_formati($ozet['odenen_tutar']) ?></strong>
-        <span class="kucuk-not"><?= $ozet['odenen_adet'] ?> kayıt · %<?= $ozet['odenen_yuzde'] ?></span>
-    </div>
-
-    <div class="ozet-kalem">
-        <span class="ust-etiket"><i class="nokta odenecek"></i>Bekleyen</span>
-        <strong class="orta-rakam"><?= para_formati($ozet['odenecek_tutar']) ?></strong>
-        <span class="kucuk-not"><?= $ozet['odenecek_adet'] ?> kayıt</span>
-    </div>
-
-    <div class="ozet-kalem">
-        <span class="ust-etiket"><i class="nokta ertelendi"></i>Ertelenen</span>
-        <strong class="orta-rakam"><?= para_formati($ozet['ertelenen_tutar']) ?></strong>
-        <span class="kucuk-not"><?= $ozet['ertelenen_adet'] ?> kayıt</span>
-    </div>
-
-    <!-- Aylık limit çubuğu -->
-    <div class="limit-alani">
-        <div class="limit-ust">
-            <span>Aylık harcama limiti <strong><?= para_formati($aktif_kullanici['aylik_limit']) ?></strong></span>
-            <span class="limit-yuzde <?= $limit['seviye'] ?>">%<?= $limit['yuzde'] ?> kullanıldı</span>
-        </div>
-        <div class="limit-cubuk">
-            <div class="limit-dolgu <?= $limit['seviye'] ?>" style="width: <?= $limit['cubuk'] ?>%"></div>
-            <span class="limit-cizgi" style="left:25%"></span>
-            <span class="limit-cizgi" style="left:50%"></span>
-            <span class="limit-cizgi" style="left:75%"></span>
-        </div>
-        <div class="limit-alt">
-            <span><?= guvenli($limit['mesaj']) ?></span>
-            <span>
-                <?php if ($limit['kalan'] >= 0): ?>
-                    Limitten kalan: <strong><?= para_formati($limit['kalan']) ?></strong>
-                <?php else: ?>
-                    Limit aşımı: <strong class="metin-kirmizi"><?= para_formati(abs($limit['kalan'])) ?></strong>
-                <?php endif; ?>
-            </span>
-        </div>
-    </div>
-</section>
-
-<!-- KUMBARA / BİRİKİM HEDEFİ KARTI -->
-<section class="kagit kart kumbara-kart">
-    <div class="kumbara-ust">
-        <div>
-            <span class="ust-etiket">Kumbara &amp; Birikim Hedefi</span>
-            <h2 class="kart-baslik"><?= guvenli($kumbara['ad']) ?></h2>
-        </div>
-
-        <div class="kumbara-rakamlar">
-            <div>
-                <span class="ust-etiket">Şu An Biriken</span>
-                <strong class="orta-rakam metin-yesil"><?= para_formati($kumbara['biriken']) ?></strong>
+        <div class="hero-slider-kutu">
+            <div class="slider-baslik">
+                <span>Aylık ayıracağım tutar</span>
+                <strong id="aylikDeger"><?= number_format($varsayilan_aylik_birikim, 0, ',', '.') ?> ₺</strong>
             </div>
-            <span class="kumbara-ayirici">/</span>
-            <div>
-                <span class="ust-etiket">Hedef Tutar</span>
-                <strong class="orta-rakam"><?= para_formati($kumbara['hedef']) ?></strong>
-            </div>
-            <span class="kumbara-yuzde-etiket">%<?= $kumbara['yuzde'] ?></span>
+            <input type="range" id="birikimSlider" class="hero-range"
+                   min="250" max="20000" step="250" value="<?= $varsayilan_aylik_birikim ?>"
+                   aria-label="Aylık birikim tutarı">
+            <p class="slider-ipucu">Kaydırıcıyı oynatarak hedef tarihinin nasıl değiştiğini gör.</p>
         </div>
     </div>
 
-    <!-- Çift katmanlı ilerleme çubuğu: mevcut birikim + ay sonu kalan maaş eklendiğinde ulaşılacak potansiyel -->
-    <div class="kumbara-cubuk" title="Yeşil: Mevcut birikim (%<?= $kumbara['yuzde'] ?>) · Açık yeşil: Ay sonu kalan maaş eklendiğinde (%<?= $kumbara['potansiyel_yuzde'] ?>)">
-        <div class="kumbara-potansiyel" style="width: <?= $kumbara['potansiyel_yuzde'] ?>%"></div>
-        <div class="kumbara-dolgu" style="width: <?= $kumbara['yuzde'] ?>%"></div>
+    <!-- Orta: Canlı SVG Kesikli Projeksiyon Grafiği -->
+    <div class="hero-grafik">
+        <div class="hero-grafik-ust">
+            <span class="hedef-tarih-metin">Tahmini hedef:<strong id="hedefAyYazi">—</strong></span>
+            <span class="hedef-sure-etiket" id="hedefSureYazi">Hesaplanıyor…</span>
+        </div>
+
+        <svg class="projeksiyon-svg" viewBox="0 0 420 140" role="img" aria-label="Birikim projeksiyon çizgisi">
+            <!-- Hedef üst çizgisi -->
+            <line x1="12" y1="28" x2="408" y2="28" stroke="rgba(244,241,234,0.22)" stroke-width="1"/>
+            <text x="12" y="21" fill="rgba(244,241,234,0.65)" font-family="IBM Plex Mono, monospace" font-size="10">
+                <?= number_format($kumbara['hedef'], 0, ',', '.') ?> ₺
+            </text>
+            <!-- Taban çizgisi -->
+            <line x1="12" y1="118" x2="408" y2="118" stroke="rgba(244,241,234,0.18)" stroke-width="1"/>
+            <!-- Mevcut birikim alanı -->
+            <path id="mevcutAlan" d="M12,118 L12,96 L90,82 L90,118 Z" fill="rgba(244,241,234,0.12)"/>
+            <polyline id="mevcutCizgi" points="12,96 90,82" fill="none" stroke="#fdfcfa" stroke-width="2.5" stroke-linecap="round"/>
+            <!-- Kesikli projeksiyon çizgisi -->
+            <line id="projeksiyonCizgi" x1="90" y1="82" x2="290" y2="28" stroke="#f4f1ea" stroke-width="2" stroke-dasharray="5 5"/>
+            <line id="projeksiyonDikey" x1="290" y1="28" x2="290" y2="118" stroke="rgba(244,241,234,0.28)" stroke-width="1" stroke-dasharray="3 4"/>
+            <!-- Başlangıç ve hedef düğümleri -->
+            <circle cx="90" cy="82" r="4.5" fill="#fdfcfa"/>
+            <circle id="hedefNokta" cx="290" cy="28" r="10" fill="#e6a07d" stroke="#1d3e35" stroke-width="2"/>
+            <text id="hedefIkon" x="290" y="32" text-anchor="middle" fill="#1d3e35" font-size="10" font-weight="700">✦</text>
+            <!-- Yıl etiketleri -->
+            <g fill="rgba(244,241,234,0.58)" font-family="IBM Plex Mono, monospace" font-size="10">
+                <text x="12" y="135"><?= date('Y') ?></text>
+                <text x="115" y="135"><?= date('Y') + 1 ?></text>
+                <text x="220" y="135"><?= date('Y') + 2 ?></text>
+                <text x="325" y="135"><?= date('Y') + 3 ?></text>
+            </g>
+        </svg>
     </div>
 
-    <div class="kumbara-alt">
-        <span class="kucuk-not">
-            <?php if ($kumbara['kalan'] <= 0): ?>
-                🎉 <strong>Tebrikler!</strong> Bu birikim hedefine ulaştın.
-            <?php else: ?>
-                Hedefe kalan: <strong><?= para_formati($kumbara['kalan']) ?></strong>
-                <?php if ($maas_tablo['kalan'] > 0): ?>
-                    · Ay sonu kalan maaşını (<?= para_formati($maas_tablo['kalan']) ?>) eklersen hedef <strong>%<?= $kumbara['potansiyel_yuzde'] ?></strong> tamamlanır!
-                <?php endif; ?>
-            <?php endif; ?>
-        </span>
+    <!-- Sağ: Kemer Biçimli Dolum Göstergesi & Hızlı Ekleme -->
+    <div class="hero-kemer-alani">
+        <div class="hero-kemer" title="Bakır: Mevcut birikim (%<?= $kumbara['yuzde'] ?>) · Kesikli: Ay sonu kalan maaş eklendiğinde (%<?= $kumbara['potansiyel_yuzde'] ?>)">
+            <div class="hero-kemer-potansiyel" style="height: <?= $kumbara['potansiyel_yuzde'] ?>%"></div>
+            <div class="hero-kemer-sivi" style="height: <?= $kumbara['yuzde'] ?>%"></div>
+            <div class="hero-kemer-ikon" aria-hidden="true">✦</div>
+            <div class="hero-kemer-etiket">
+                <strong>%<?= (int)round($kumbara['yuzde']) ?></strong>
+                <span title="<?= guvenli($kumbara['ad']) ?>"><?= guvenli($kumbara['ad']) ?></span>
+            </div>
+        </div>
 
-        <div class="kumbara-aksiyonlar">
-            <!-- Hızlı para ekleme düğmeleri -->
-            <form method="POST" action="index.php" class="kumbara-hizli-form">
+        <div class="hero-kumbara-aksiyon">
+            <form method="POST" action="index.php" style="display:inline-flex;gap:5px">
                 <input type="hidden" name="islem" value="kumbara_guncelle">
                 <input type="hidden" name="ay" value="<?= guvenli($secili_ay) ?>">
                 <input type="hidden" name="csrf" value="<?= csrf_token() ?>">
-                <button type="submit" name="hizli_ekle" value="500" class="dugme dugme-kucuk">+500 ₺ ekle</button>
-                <button type="submit" name="hizli_ekle" value="1000" class="dugme dugme-kucuk">+1.000 ₺ ekle</button>
-                <button type="submit" name="hizli_ekle" value="2500" class="dugme dugme-kucuk">+2.500 ₺ ekle</button>
+                <button type="submit" name="hizli_ekle" value="500" class="hero-hap-btn">+500 ₺</button>
+                <button type="submit" name="hizli_ekle" value="1000" class="hero-hap-btn">+1.000 ₺</button>
             </form>
 
-            <!-- Hedef düzenleme açılır kutusu -->
             <details class="kumbara-duzenle-acilir">
-                <summary class="dugme dugme-kucuk">✎ Hedefi düzenle</summary>
+                <summary class="hero-hap-btn" style="cursor:pointer">✎ Düzenle</summary>
                 <form method="POST" action="index.php" class="kumbara-duzenle-form">
                     <input type="hidden" name="islem" value="kumbara_guncelle">
                     <input type="hidden" name="ay" value="<?= guvenli($secili_ay) ?>">
@@ -325,101 +252,142 @@ require 'parcalar/ust.php';
 
                     <label class="alan">
                         <span class="alan-etiket">Hedef adı</span>
-                        <input type="text" name="hedef_ad" class="girdi girdi-kucuk" maxlength="80"
-                               value="<?= guvenli($kumbara['ad']) ?>" required>
+                        <input type="text" name="hedef_ad" class="girdi" maxlength="80" value="<?= guvenli($kumbara['ad']) ?>" required>
                     </label>
                     <div class="alan-ikili">
                         <label class="alan">
                             <span class="alan-etiket">Hedef tutar (₺)</span>
-                            <input type="text" name="hedef_tutar" class="girdi girdi-kucuk" inputmode="decimal"
-                                   value="<?= number_format($kumbara['hedef'], 2, ',', '.') ?>" required>
+                            <input type="text" name="hedef_tutar" class="girdi" inputmode="decimal" value="<?= number_format($kumbara['hedef'], 2, ',', '.') ?>" required>
                         </label>
                         <label class="alan">
-                            <span class="alan-etiket">Şu an biriken (₺)</span>
-                            <input type="text" name="hedef_biriken" class="girdi girdi-kucuk" inputmode="decimal"
-                                   value="<?= number_format($kumbara['biriken'], 2, ',', '.') ?>" required>
+                            <span class="alan-etiket">Biriken (₺)</span>
+                            <input type="text" name="hedef_biriken" class="girdi" inputmode="decimal" value="<?= number_format($kumbara['biriken'], 2, ',', '.') ?>" required>
                         </label>
                     </div>
-                    <button type="submit" class="dugme dugme-ana" style="width:100%">Kumbarayı güncelle</button>
+                    <button type="submit" class="dugme dugme-ana dugme-genis">Kumbarayı güncelle</button>
                 </form>
             </details>
         </div>
     </div>
 </section>
 
-<!-- GRAFİK + YAKLAŞAN ÖDEMELER -->
-<section class="ikili-izgara">
+<!-- 4'LÜ BİRLEŞİK KPI BANDI (Mini Sparkline'lı) + LİMİT ÇUBUĞU -->
+<section class="kagit kpi-serit" aria-label="Bütçe özeti">
+    <div class="kpi-hucre">
+        <div class="kpi-metin">
+            <span class="kpi-baslik">Aylık Maaş / Gelir</span>
+            <strong class="kpi-deger"><?= para_formati($maas_tablo['maas']) ?></strong>
+            <span class="kpi-alt">Kalan: <strong class="<?= $maas_tablo['kalan'] < 0 ? 'metin-kirmizi' : 'metin-yesil' ?>"><?= para_formati($maas_tablo['kalan']) ?></strong></span>
+        </div>
+        <div class="mini-sparkline yesil" aria-hidden="true">
+            <?php foreach ([35, 52, 46, 68, 74, 92] as $h): ?><span style="height:<?= $h ?>%"></span><?php endforeach; ?>
+        </div>
+    </div>
 
-    <!-- Kategori halka grafiği -->
+    <div class="kpi-hucre">
+        <div class="kpi-metin">
+            <span class="kpi-baslik">Dönem Gideri</span>
+            <strong class="kpi-deger"><?= para_formati($ozet['toplam_tutar']) ?></strong>
+            <span class="kpi-alt"><?= $ozet['toplam_kayit'] ?> kayıt · <?= guvenli(ay_etiketi($secili_ay)) ?></span>
+        </div>
+        <div class="mini-sparkline bakir" aria-hidden="true">
+            <?php foreach ($spark_tutarlar as $h): ?><span style="height:<?= $h ?>%"></span><?php endforeach; ?>
+        </div>
+    </div>
+
+    <div class="kpi-hucre">
+        <div class="kpi-metin">
+            <span class="kpi-baslik">Ödenen Tutar</span>
+            <strong class="kpi-deger"><?= para_formati($ozet['odenen_tutar']) ?></strong>
+            <span class="kpi-alt"><?= $ozet['odenen_adet'] ?> kayıt · %<?= $ozet['odenen_yuzde'] ?> tamam</span>
+        </div>
+        <div class="mini-sparkline yesil" aria-hidden="true">
+            <?php foreach ($spark_odenen as $h): ?><span style="height:<?= $h ?>%"></span><?php endforeach; ?>
+        </div>
+    </div>
+
+    <div class="kpi-hucre">
+        <div class="kpi-metin">
+            <span class="kpi-baslik">Bekleyen / Seri</span>
+            <strong class="kpi-deger"><?= para_formati($ozet['odenecek_tutar']) ?></strong>
+            <span class="kpi-alt"><?= $ozet['odenecek_adet'] ?> bekleyen · <?= $harcamasiz ?> sakin gün</span>
+        </div>
+        <div class="mini-sparkline bakir" aria-hidden="true">
+            <?php foreach ([28, 60, 42, 76, 54, 88] as $h): ?><span style="height:<?= $h ?>%"></span><?php endforeach; ?>
+        </div>
+    </div>
+
+    <!-- İnce Aylık Limit Çubuğu -->
+    <div class="limit-satir">
+        <div class="limit-ust">
+            <span>Aylık harcama limiti: <strong><?= para_formati($aktif_kullanici['aylik_limit']) ?></strong> · <?= guvenli($limit['mesaj']) ?></span>
+            <span class="limit-yuzde <?= $limit['seviye'] ?>">%<?= $limit['yuzde'] ?> kullanıldı</span>
+        </div>
+        <div class="limit-cubuk">
+            <div class="limit-dolgu <?= $limit['seviye'] ?>" style="width: <?= $limit['cubuk'] ?>%"></div>
+        </div>
+        <div class="limit-alt">
+            <span><?= $kiyas['onceki_toplam'] > 0
+                ? guvenli(ay_etiketi($kiyas['onceki_ay'])) . ' ayına göre ' . ($kiyas['fark_tutar'] > 0 ? '▲ %' . abs($kiyas['fark_yuzde']) . ' artış' : '▼ %' . abs($kiyas['fark_yuzde']) . ' tasarruf')
+                : 'Dönem karşılaştırması için yeterli veri henüz yok.' ?></span>
+            <span><?= $limit['kalan'] >= 0 ? 'Limitten kalan: ' . para_formati($limit['kalan']) : 'Limit aşımı: ' . para_formati(abs($limit['kalan'])) ?></span>
+        </div>
+    </div>
+</section>
+
+<!-- KEMERLİ 4 KATEGORİ KAVANOZU + YAKLAŞAN ÖDEMELER -->
+<section class="ikili-izgara">
     <article class="kagit kart">
         <header class="kart-basi">
-            <h2 class="kart-baslik">Para nereye gitti?</h2>
-            <a href="rapor.php?ay=<?= urlencode($secili_ay) ?>" class="ince-baglanti">Detaylı rapor →</a>
+            <div>
+                <h2 class="kart-baslik">Öne çıkan 4 kategori</h2>
+                <span class="kucuk-not">Toplam harcamadaki paylarına göre</span>
+            </div>
+            <a href="rapor.php?ay=<?= urlencode($secili_ay) ?>" class="ince-baglanti">Tüm rapor &amp; takvim →</a>
         </header>
 
-        <?php if (empty($dagilim)): ?>
-            <p class="bos-metin">Bu dönemde henüz kayıt yok.</p>
+        <?php if (empty($ilk_dort)): ?>
+            <p class="bos-metin">Bu dönemde henüz kategori verisi yok.</p>
         <?php else: ?>
-            <div class="halka-duzen">
-                <svg class="halka" viewBox="0 0 42 42" role="img" aria-label="Kategori dağılımı">
-                    <circle class="halka-zemin" cx="21" cy="21" r="15.915" />
-                    <?php
-                    $birikim = 0;
-                    foreach ($dagilim as $kat => $bilgi):
-                        $ofset = 25 - $birikim;
-                        $birikim += $bilgi['yuzde'];
-                    ?>
-                        <circle cx="21" cy="21" r="15.915" fill="none"
-                                stroke="<?= kategori_rengi($kat) ?>" stroke-width="5"
-                                stroke-dasharray="<?= $bilgi['yuzde'] ?> <?= 100 - $bilgi['yuzde'] ?>"
-                                stroke-dashoffset="<?= $ofset ?>">
-                            <title><?= guvenli($kat) ?>: %<?= $bilgi['yuzde'] ?></title>
-                        </circle>
-                    <?php endforeach; ?>
-                    <text x="21" y="20" class="halka-sayi"><?= count($dagilim) ?></text>
-                    <text x="21" y="25" class="halka-etiket">kategori</text>
-                </svg>
-
-                <ul class="lejant">
-                    <?php foreach ($dagilim as $kat => $bilgi): ?>
-                        <li>
-                            <i class="lejant-renk" style="background: <?= kategori_rengi($kat) ?>"></i>
-                            <span class="lejant-ad"><?= guvenli($kat) ?></span>
-                            <span class="lejant-yuzde">%<?= $bilgi['yuzde'] ?></span>
-                        </li>
-                    <?php endforeach; ?>
-                </ul>
+            <div class="kavanoz-izgara">
+                <?php $k_idx = 0; foreach ($ilk_dort as $kat => $bilgi):
+                    $renk = $kavanoz_renkler[$k_idx % count($kavanoz_renkler)];
+                    $yukseklik = max(14, min(92, (int)round($bilgi['yuzde'])));
+                    $bas = mb_strtoupper(mb_substr($kat, 0, 1, 'UTF-8'), 'UTF-8');
+                    $k_idx++;
+                ?>
+                    <a href="index.php?ay=<?= urlencode($secili_ay) ?>&amp;kategori=<?= urlencode($kat) ?>#defterKutu" class="kavanoz-kart">
+                        <div class="kemer-kavanoz">
+                            <div class="kemer-dolgu" style="height: <?= $yukseklik ?>%; --renk: <?= $renk ?>"></div>
+                            <span class="kemer-ikon"><?= guvenli($bas) ?></span>
+                        </div>
+                        <span class="kavanoz-ad"><?= guvenli($kat) ?></span>
+                        <strong class="kavanoz-tutar"><?= para_formati($bilgi['toplam']) ?></strong>
+                        <span class="kavanoz-yuzde">%<?= $bilgi['yuzde'] ?> · <?= $bilgi['adet'] ?> kayıt</span>
+                    </a>
+                <?php endforeach; ?>
             </div>
         <?php endif; ?>
     </article>
 
-    <!-- Yaklaşan ödemeler (üzerine tıklayıp doğrudan Ödendi yapılabilir) -->
     <article class="kagit kart">
         <header class="kart-basi">
-            <h2 class="kart-baslik">Yaklaşan ödemeler</h2>
-            <span class="ince-etiket"><?= $ozet['odenecek_adet'] ?> bekleyen</span>
+            <div>
+                <h2 class="kart-baslik">Yaklaşan ödemeler</h2>
+                <span class="kucuk-not"><?= $ozet['odenecek_adet'] ?> bekleyen işlem</span>
+            </div>
         </header>
 
         <?php if (empty($yaklasanlar)): ?>
-            <p class="bos-metin">Bekleyen ödemen yok. Tebrikler! ✓</p>
+            <p class="bos-metin">Bekleyen ödemen yok. Harika gidiyorsun! ✓</p>
         <?php else: ?>
             <ol class="yaklasan-liste">
-                <?php foreach ($yaklasanlar as $odeme): ?>
-                    <?php
-                    if ($odeme['kalan_gun'] < 0) {
-                        $etiket = abs($odeme['kalan_gun']) . ' gün gecikti';
-                        $sinif  = 'gecikti';
-                    } elseif ($odeme['kalan_gun'] === 0) {
-                        $etiket = 'Bugün';
-                        $sinif  = 'bugun';
-                    } elseif ($odeme['kalan_gun'] <= 3) {
-                        $etiket = $odeme['kalan_gun'] . ' gün kaldı';
-                        $sinif  = 'yakin';
-                    } else {
-                        $etiket = $odeme['kalan_gun'] . ' gün kaldı';
-                        $sinif  = 'uzak';
-                    }
-                    ?>
+                <?php foreach ($yaklasanlar as $odeme):
+                    if ($odeme['kalan_gun'] < 0) { $etiket = abs($odeme['kalan_gun']) . ' gün gecikti'; $sinif = 'gecikti'; }
+                    elseif ($odeme['kalan_gun'] === 0) { $etiket = 'Bugün'; $sinif = 'bugun'; }
+                    elseif ($odeme['kalan_gun'] <= 3) { $etiket = $odeme['kalan_gun'] . ' gün kaldı'; $sinif = 'yakin'; }
+                    else { $etiket = $odeme['kalan_gun'] . ' gün kaldı'; $sinif = 'uzak'; }
+                ?>
                     <li class="yaklasan-oge <?= $sinif ?>">
                         <span class="takvim-yapragi">
                             <b><?= date('d', strtotime($odeme['tarih'])) ?></b>
@@ -431,12 +399,11 @@ require 'parcalar/ust.php';
                         </span>
                         <span class="yaklasan-sag">
                             <span class="tutar"><?= para_formati($odeme['tutar']) ?></span>
-                            <!-- Tek tıkla Ödendi damgası vur -->
                             <form action="durum.php" method="POST">
                                 <input type="hidden" name="id" value="<?= (int)$odeme['id'] ?>">
                                 <input type="hidden" name="durum" value="Ödendi">
                                 <input type="hidden" name="csrf" value="<?= csrf_token() ?>">
-                                <button type="submit" class="hizli-odendi-btn" title="Ödendi olarak işaretle">✓ Ödendi yap</button>
+                                <button type="submit" class="hizli-odendi-btn">✓ Ödendi</button>
                             </form>
                         </span>
                     </li>
@@ -446,7 +413,7 @@ require 'parcalar/ust.php';
     </article>
 </section>
 
-<!-- KAYIT DEFTERİ (Sabit Gider Aktarma + Excel İndirme + Düzenleme + Dekont + Küçültülebilir Defter) -->
+<!-- KAYIT DEFTERİ -->
 <section class="kagit defter" id="defterKutu">
     <header class="defter-basi">
         <div class="defter-baslik-grup">
@@ -457,40 +424,57 @@ require 'parcalar/ust.php';
         </div>
 
         <div class="defter-kontroller">
-            <!-- Tekrarlayan sabit giderleri seçili aya aktar -->
             <form method="POST" action="index.php" style="display:inline">
                 <input type="hidden" name="islem" value="tekrarlayan_aktar">
                 <input type="hidden" name="hedef_ay" value="<?= guvenli($secili_ay === 'tumu' ? date('Y-m') : $secili_ay) ?>">
                 <input type="hidden" name="csrf" value="<?= csrf_token() ?>">
-                <button type="submit" class="dugme dugme-kucuk" title="Sabit (↻) olarak işaretlenmiş giderleri bu aya Ödenecek olarak kopyalar">
-                    ↻ Sabit giderleri bu aya aktar
-                </button>
+                <button type="submit" class="dugme dugme-kucuk" title="Sabit giderleri bu aya kopyala">↻ Sabitleri aktar</button>
             </form>
-
-            <!-- Excel (CSV) olarak indir -->
-            <a href="indir.php?<?= guvenli($indir_sorgu) ?>" class="dugme dugme-kucuk" title="Listelenen kayıtları Excel uyumlu CSV olarak indir">
-                ⬇ Excel (CSV) indir
-            </a>
-
-            <!-- Kompakt satır görünümü düğmesi -->
-            <button type="button" class="dugme dugme-kucuk" id="sikisikDugme" onclick="defterSikistir()" title="Satırları daralt / genişlet">
-                ↕ Sıkışık görünüm
-            </button>
-            <!-- Defteri tamamen küçült / aç düğmesi -->
-            <button type="button" class="dugme dugme-kucuk" id="kucultDugme" onclick="defterKucult()" aria-expanded="true">
-                ▾ Defteri küçült
-            </button>
+            <a href="indir.php?<?= guvenli($indir_sorgu) ?>" class="dugme dugme-kucuk">⬇ CSV indir</a>
+            <button type="button" class="dugme dugme-kucuk" id="sikisikDugme" onclick="defterSikistir()">↕ Sıkışık</button>
+            <button type="button" class="dugme dugme-kucuk" id="kucultDugme" onclick="defterKucult()" aria-expanded="true">▾ Küçült</button>
         </div>
     </header>
 
     <div class="defter-govde" id="defterGovde">
-        <!-- Filtre + arama + sıralama çubuğu (GET) -->
+        <!-- Dönem & Durum Hap Çipleri -->
+        <div class="hap-satir">
+            <div class="hap-filtreler" aria-label="Durum filtreleri">
+                <?php
+                $durum_sayilari = [
+                    ''          => ['ad' => 'Tümü',      'sayi' => $ozet['toplam_kayit']],
+                    'Ödendi'    => ['ad' => 'Ödendi',    'sayi' => $ozet['odenen_adet']],
+                    'Ödenecek'  => ['ad' => 'Ödenecek',  'sayi' => $ozet['odenecek_adet']],
+                    'Ertelendi' => ['ad' => 'Ertelendi', 'sayi' => $ozet['ertelenen_adet']],
+                ];
+                foreach ($durum_sayilari as $dk => $dv):
+                    $qs = http_build_query(array_filter([
+                        'ay' => $secili_ay, 'ara' => $arama, 'kategori' => $filtre_kategori, 'durum' => $dk, 'sirala' => $sirala,
+                    ]));
+                ?>
+                    <a href="index.php?<?= guvenli($qs) ?>#defterKutu" class="hap-cip <?= $filtre_durum === $dk ? 'aktif' : '' ?>">
+                        <?= guvenli($dv['ad']) ?> <span class="hap-sayac"><?= $dv['sayi'] ?></span>
+                    </a>
+                <?php endforeach; ?>
+            </div>
+
+            <div class="hap-filtreler" aria-label="Dönem seçici">
+                <a href="index.php?ay=tumu" class="hap-cip <?= $secili_ay === 'tumu' ? 'aktif' : '' ?>">Tüm Dönemler</a>
+                <?php foreach ($ay_listesi as $ym): ?>
+                    <a href="index.php?ay=<?= urlencode($ym) ?>" class="hap-cip <?= $secili_ay === $ym ? 'aktif' : '' ?>">
+                        <?= guvenli(ay_etiketi($ym)) ?>
+                    </a>
+                <?php endforeach; ?>
+            </div>
+        </div>
+
+        <!-- Arama + Kategori + Durum + Sıralama Formu (GET) -->
         <div class="defter-filtre-cubuk">
             <form method="GET" action="index.php" class="filtre-formu">
                 <input type="hidden" name="ay" value="<?= guvenli($secili_ay) ?>">
 
-                <input type="search" name="ara" class="girdi girdi-kucuk" placeholder="Başlık veya açıklamada ara…"
-                       value="<?= guvenli($arama) ?>">
+                <input type="search" name="ara" class="girdi girdi-kucuk" style="flex:1;min-width:190px"
+                       placeholder="Başlık veya açıklamada ara…" value="<?= guvenli($arama) ?>">
 
                 <select name="kategori" class="girdi girdi-kucuk">
                     <option value="">Tüm kategoriler</option>
@@ -512,23 +496,21 @@ require 'parcalar/ust.php';
                     <?php endforeach; ?>
                 </select>
 
-                <button type="submit" class="dugme dugme-cizgi">Uygula</button>
+                <button type="submit" class="dugme dugme-ana">Uygula</button>
                 <?php if ($filtre_kategori !== '' || $filtre_durum !== '' || $arama !== '' || $sirala !== 'tarih_azalan'): ?>
                     <a href="index.php?ay=<?= urlencode($secili_ay) ?>" class="dugme dugme-sade">Temizle</a>
                 <?php endif; ?>
             </form>
-
-            <span class="kucuk-not ipucu-notu">💡 Durumu değiştirmek için <b>Ödenecek / Ödendi</b> etiketine, düzenlemek için <b>✎</b> simgesine tıkla.</span>
         </div>
 
         <div class="tablo-kaydir">
             <table class="defter-tablo">
                 <thead>
                     <tr>
-                        <th class="sutun-tarih">Tarih</th>
+                        <th class="sutun-tarih">Tarih / No</th>
                         <th>Kayıt</th>
                         <th>Kategori</th>
-                        <th>Durum (Tıkla &amp; Değiştir)</th>
+                        <th>Durum</th>
                         <th class="sag">Tutar</th>
                         <th class="sutun-islem">İşlem</th>
                     </tr>
@@ -540,8 +522,8 @@ require 'parcalar/ust.php';
                                 <div class="bos-durum">
                                     <span class="bos-isaret">∅</span>
                                     <strong><?= ($arama !== '' || $filtre_kategori !== '' || $filtre_durum !== '') ? 'Arama ve filtre ölçütlerinize uygun kayıt bulunamadı.' : 'Bu dönemde kayıt bulunamadı.' ?></strong>
-                                    <span><?= $filtre_aktif ? 'Arama kelimesini veya filtreleri değiştirmeyi ya da tüm dönemlere geçmeyi deneyin.' : 'İlk kaydını ekleyerek başla.' ?></span>
-                                    <div style="display:flex;gap:10px;margin-top:10px">
+                                    <span><?= $filtre_aktif ? 'Arama kelimesini veya filtreleri değiştirmeyi deneyin.' : 'İlk kaydını ekleyerek başla.' ?></span>
+                                    <div style="display:flex;gap:10px;margin-top:8px">
                                         <?php if ($filtre_kategori !== '' || $filtre_durum !== '' || $arama !== ''): ?>
                                             <a href="index.php?ay=<?= urlencode($secili_ay) ?>" class="dugme dugme-cizgi">Filtreleri temizle</a>
                                         <?php elseif ($secili_ay !== 'tumu'): ?>
@@ -553,12 +535,11 @@ require 'parcalar/ust.php';
                             </td>
                         </tr>
                     <?php else: ?>
-                        <?php foreach ($listelenen as $kayit): ?>
-                            <?php
+                        <?php foreach ($listelenen as $kayit):
                             $durum = durum_bilgisi($kayit['durum']);
                             $zaman = strtotime($kayit['tarih']);
                             $kalan = gun_farki($kayit['tarih']);
-                            ?>
+                        ?>
                             <tr class="satir-<?= $durum['sinif'] ?>">
                                 <td class="sutun-tarih">
                                     <span class="tarih-gun"><?= date('d.m', $zaman) ?></span>
@@ -571,8 +552,7 @@ require 'parcalar/ust.php';
                                             <span class="sabit-etiket" title="Her ay tekrarlayan sabit gider">↻ Sabit</span>
                                         <?php endif; ?>
                                         <?php if (!empty($kayit['dekont'])): ?>
-                                            <a href="<?= guvenli($kayit['dekont']) ?>" target="_blank" rel="noopener"
-                                               class="dekont-etiket" title="Yüklü fatura dekontunu / fişi aç">📎 Fiş</a>
+                                            <a href="<?= guvenli($kayit['dekont']) ?>" target="_blank" rel="noopener" class="dekont-etiket">📎 Fiş</a>
                                         <?php endif; ?>
                                     </div>
                                     <?php if ($kayit['aciklama'] !== ''): ?>
@@ -585,52 +565,36 @@ require 'parcalar/ust.php';
                                     </span>
                                 </td>
                                 <td class="durum-hucre">
-                                    <!-- Üzerine tıklanınca açılan durum değiştirme kutusu (<details> ile saf HTML+CSS) -->
                                     <details class="durum-acilir">
                                         <summary class="durum-tetik" title="Durumu değiştirmek için tıkla">
                                             <?php if ($durum['sinif'] === 'odendi'): ?>
-                                                <span class="muhur">Ödendi ▾</span>
+                                                <span class="muhur">✓ Ödendi ▾</span>
                                             <?php else: ?>
                                                 <span class="durum-etiket <?= $durum['sinif'] ?>"><?= guvenli($durum['etiket']) ?> ▾</span>
                                             <?php endif; ?>
                                         </summary>
-
                                         <div class="durum-balon">
-                                            <span class="durum-balon-baslik">Durumu değiştir:</span>
+                                            <span class="durum-balon-baslik">Durumu değiştir</span>
                                             <form action="durum.php" method="POST" class="durum-balon-form">
                                                 <input type="hidden" name="id" value="<?= (int)$kayit['id'] ?>">
                                                 <input type="hidden" name="csrf" value="<?= csrf_token() ?>">
-
-                                                <button type="submit" name="durum" value="Ödendi"
-                                                        class="durum-secim secim-odendi <?= $kayit['durum'] === 'Ödendi' ? 'aktif' : '' ?>">
-                                                    ✓ Ödendi olarak damgala
-                                                </button>
-                                                <button type="submit" name="durum" value="Ödenecek"
-                                                        class="durum-secim secim-odenecek <?= $kayit['durum'] === 'Ödenecek' ? 'aktif' : '' ?>">
-                                                    ⏳ Ödenecek (bekliyor)
-                                                </button>
-                                                <button type="submit" name="durum" value="Ertelendi"
-                                                        class="durum-secim secim-ertelendi <?= $kayit['durum'] === 'Ertelendi' ? 'aktif' : '' ?>">
-                                                    ⏸ Ertele
-                                                </button>
+                                                <button type="submit" name="durum" value="Ödendi" class="durum-secim secim-odendi <?= $kayit['durum'] === 'Ödendi' ? 'aktif' : '' ?>">✓ Ödendi</button>
+                                                <button type="submit" name="durum" value="Ödenecek" class="durum-secim secim-odenecek <?= $kayit['durum'] === 'Ödenecek' ? 'aktif' : '' ?>">⏳ Ödenecek</button>
+                                                <button type="submit" name="durum" value="Ertelendi" class="durum-secim secim-ertelendi <?= $kayit['durum'] === 'Ertelendi' ? 'aktif' : '' ?>">⏸ Ertelendi</button>
                                             </form>
                                         </div>
                                     </details>
-
                                     <?php if ($durum['sinif'] === 'odenecek' && $kalan < 0): ?>
                                         <span class="durum-alt metin-kirmizi"><?= abs($kalan) ?> gün gecikti</span>
                                     <?php elseif ($durum['sinif'] === 'odenecek'): ?>
                                         <span class="durum-alt"><?= $kalan === 0 ? 'bugün son gün' : $kalan . ' gün kaldı' ?></span>
                                     <?php endif; ?>
                                 </td>
-                                <td class="sag">
-                                    <span class="tutar"><?= para_formati($kayit['tutar']) ?></span>
-                                </td>
+                                <td class="sag"><span class="tutar"><?= para_formati($kayit['tutar']) ?></span></td>
                                 <td class="sutun-islem">
                                     <div class="islem-grup">
-                                        <a href="duzenle.php?id=<?= (int)$kayit['id'] ?>" class="duzenle-dugme" title="Kaydı düzenle" aria-label="Düzenle">✎</a>
-                                        <form action="sil.php" method="POST"
-                                              onsubmit="return confirm('“<?= guvenli($kayit['baslik']) ?>” silinsin mi?');">
+                                        <a href="duzenle.php?id=<?= (int)$kayit['id'] ?>" class="duzenle-dugme" title="Düzenle" aria-label="Düzenle">✎</a>
+                                        <form action="sil.php" method="POST" onsubmit="return confirm('“<?= guvenli($kayit['baslik']) ?>” silinsin mi?');">
                                             <input type="hidden" name="id" value="<?= (int)$kayit['id'] ?>">
                                             <input type="hidden" name="csrf" value="<?= csrf_token() ?>">
                                             <button type="submit" class="sil-dugme" title="Sil" aria-label="Sil">×</button>
@@ -645,7 +609,7 @@ require 'parcalar/ust.php';
                     <tfoot>
                         <tr>
                             <td colspan="4" class="sag">Listelenen toplam</td>
-                            <td class="sag"><span class="tutar cift-cizgi"><?= para_formati($liste_toplami) ?></span></td>
+                            <td class="sag"><span class="tutar"><?= para_formati($liste_toplami) ?></span></td>
                             <td></td>
                         </tr>
                     </tfoot>
@@ -664,7 +628,55 @@ require 'parcalar/ust.php';
 </section>
 
 <script>
-// 1) Defteri küçült / genişlet ve Sıkışık görünüm (tercihler localStorage'da saklanır)
+// 1) İnteraktif Kumbara Projeksiyon Kaydırıcısı
+(function () {
+    var slider  = document.getElementById('birikimSlider');
+    var ayDeger = document.getElementById('aylikDeger');
+    var tarihEl = document.getElementById('hedefAyYazi');
+    var sureEl  = document.getElementById('hedefSureYazi');
+    var cizgi   = document.getElementById('projeksiyonCizgi');
+    var dikey   = document.getElementById('projeksiyonDikey');
+    var nokta   = document.getElementById('hedefNokta');
+    var ikon    = document.getElementById('hedefIkon');
+    if (!slider) return;
+
+    var kalanTutar = <?= json_encode((float)$kumbara['kalan']) ?>;
+    var aylar = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
+
+    function guncelle() {
+        var aylik = parseInt(slider.value, 10) || 500;
+        ayDeger.textContent = aylik.toLocaleString('tr-TR') + ' ₺';
+
+        if (kalanTutar <= 0) {
+            tarihEl.textContent = 'Tamamlandı!';
+            sureEl.textContent  = 'Hedefe ulaşıldı';
+            cizgi.setAttribute('x2', 120);
+            dikey.setAttribute('x1', 120); dikey.setAttribute('x2', 120);
+            nokta.setAttribute('cx', 120); ikon.setAttribute('x', 120);
+            return;
+        }
+
+        var aySayisi = Math.ceil(kalanTutar / aylik);
+        var hedefTarih = new Date();
+        hedefTarih.setMonth(hedefTarih.getMonth() + aySayisi);
+        tarihEl.textContent = aylar[hedefTarih.getMonth()] + ' ' + hedefTarih.getFullYear();
+
+        var yil = Math.floor(aySayisi / 12);
+        var ay  = aySayisi % 12;
+        sureEl.textContent = (yil > 0 ? yil + ' yıl ' : '') + (ay > 0 ? ay + ' ay kaldı' : (yil > 0 ? '' : '1 ay'));
+
+        // Grafikteki x konumu (1 ay..48 ay -> 125..400 arası)
+        var x = Math.round(125 + Math.min(aySayisi, 48) / 48 * 270);
+        cizgi.setAttribute('x2', x);
+        dikey.setAttribute('x1', x); dikey.setAttribute('x2', x);
+        nokta.setAttribute('cx', x); ikon.setAttribute('x', x);
+    }
+
+    slider.addEventListener('input', guncelle);
+    guncelle();
+})();
+
+// 2) Defteri küçült / genişlet ve Sıkışık görünüm
 var defterKutu   = document.getElementById('defterKutu');
 var kucultDugme  = document.getElementById('kucultDugme');
 var sikisikDugme = document.getElementById('sikisikDugme');
@@ -672,34 +684,26 @@ var sikisikDugme = document.getElementById('sikisikDugme');
 function defterDurumUygula() {
     var kapali  = localStorage.getItem('defter_kapali') === '1';
     var sikisik = localStorage.getItem('defter_sikisik') === '1';
-
     defterKutu.classList.toggle('kapali', kapali);
     defterKutu.classList.toggle('sikisik', sikisik);
-    kucultDugme.textContent = kapali ? '▸ Defteri genişlet' : '▾ Defteri küçült';
+    kucultDugme.textContent = kapali ? '▸ Genişlet' : '▾ Küçült';
     kucultDugme.setAttribute('aria-expanded', kapali ? 'false' : 'true');
     sikisikDugme.classList.toggle('aktif-dugme', sikisik);
 }
-
 function defterKucult() {
-    var yeni = localStorage.getItem('defter_kapali') === '1' ? '0' : '1';
-    localStorage.setItem('defter_kapali', yeni);
+    localStorage.setItem('defter_kapali', localStorage.getItem('defter_kapali') === '1' ? '0' : '1');
     defterDurumUygula();
 }
-
 function defterSikistir() {
-    var yeni = localStorage.getItem('defter_sikisik') === '1' ? '0' : '1';
-    localStorage.setItem('defter_sikisik', yeni);
+    localStorage.setItem('defter_sikisik', localStorage.getItem('defter_sikisik') === '1' ? '0' : '1');
     defterDurumUygula();
 }
-
 defterDurumUygula();
 
-// 2) Durum veya kumbara menülerinden biri açıldığında dışarı tıklamayı kapat
+// 3) Açılır menüleri dışarı tıklanınca kapat
 document.addEventListener('click', function (e) {
     document.querySelectorAll('details.durum-acilir[open], details.kumbara-duzenle-acilir[open]').forEach(function (acik) {
-        if (!acik.contains(e.target)) {
-            acik.removeAttribute('open');
-        }
+        if (!acik.contains(e.target)) acik.removeAttribute('open');
     });
 });
 </script>

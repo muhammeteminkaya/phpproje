@@ -3,11 +3,12 @@
  * Ortak sayfa alt kısmı: ana alanın kapanışı, alt bilgi ve tema betiği.
  */
 ?>
-        <footer class="alt-bilgi">
-            <span>BütçeTakip · İnternet Programcılığı I · 2026</span>
-            <span>Tüm girdiler <code>htmlspecialchars()</code> ile ekrana yazdırılır.</span>
-        </footer>
-    </main>
+            <footer class="alt-bilgi">
+                <span>BütçeTakip · Kişisel Harcama ve Bütçe Takip Sistemi · 2026</span>
+                <span>Güvenli çıktı: <code>htmlspecialchars()</code> · Veritabanı: MySQL PDO</span>
+            </footer>
+        </main>
+    </div>
 </div>
 
 <script>

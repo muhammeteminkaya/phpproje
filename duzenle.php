@@ -279,7 +279,6 @@ require 'parcalar/ust.php';
             <div class="fis-cizgi"></div>
             <div class="fis-toplam"><span>TOPLAM</span><span id="onTutar">0,00 ₺</span></div>
             <div class="fis-muhur" id="onDurum">Ödenecek</div>
-            <div class="fis-barkod" aria-hidden="true"></div>
         </div>
     </aside>
 </div>

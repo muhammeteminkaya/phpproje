@@ -1,22 +1,42 @@
 <?php
 /**
- * Ortak sayfa üst kısmı: <head>, yan menü ve ana alanın açılışı.
+ * Ortak sayfa üst kısmı: <head>, sol ince ikon şeridi ve üst durum çubuğu.
  *
  * Kullanmadan önce sayfada şu değişkenler tanımlanmalı:
  *   $sayfa_basligi  → tarayıcı sekmesinde görünecek başlık
- *   $aktif_sayfa    → 'panel' | 'ekle' | 'rapor' | 'profil' (menüde vurgulanır)
- *
- * Tekrarı önlemek için tüm iç sayfalar bu dosyayı include eder.
+ *   $aktif_sayfa    → 'panel' | 'ekle' | 'rapor' | 'profil'
  */
 
 $menu = [
-    'panel'  => ['adres' => 'index.php',  'no' => '01', 'ad' => 'Panel'],
-    'ekle'   => ['adres' => 'ekle.php',   'no' => '02', 'ad' => 'Yeni kayıt'],
-    'rapor'  => ['adres' => 'rapor.php',  'no' => '03', 'ad' => 'Rapor'],
-    'profil' => ['adres' => 'profil.php', 'no' => '04', 'ad' => 'Profil & Maaş'],
+    'panel'  => [
+        'adres' => 'index.php',
+        'ad'    => 'Panel',
+        'ikon'  => '<path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/>',
+    ],
+    'ekle'   => [
+        'adres' => 'ekle.php',
+        'ad'    => 'Ekle',
+        'ikon'  => '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+    ],
+    'rapor'  => [
+        'adres' => 'rapor.php',
+        'ad'    => 'Rapor',
+        'ikon'  => '<path d="M4 20h16"/><rect x="6" y="11" width="3" height="6" rx="1"/><rect x="10.5" y="7" width="3" height="10" rx="1"/><rect x="15" y="4" width="3" height="13" rx="1"/>',
+    ],
+    'profil' => [
+        'adres' => 'profil.php',
+        'ad'    => 'Profil',
+        'ikon'  => '<circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6"/>',
+    ],
 ];
 
 $bas_harf = mb_strtoupper(mb_substr($aktif_kullanici['gorunen_ad'], 0, 1, 'UTF-8'), 'UTF-8');
+
+// Üst durum çubuğu için hızlı kumbara / limit özeti
+$ust_hedef_tutar   = max(1, (float)($aktif_kullanici['hedef_tutar'] ?? 30000));
+$ust_hedef_biriken = max(0, (float)($aktif_kullanici['hedef_biriken'] ?? 0));
+$ust_birikim_yuzde = min(100, (int)round(($ust_hedef_biriken / $ust_hedef_tutar) * 100));
+$ust_limit_bilgi   = number_format((float)($aktif_kullanici['aylik_limit'] ?? 0), 0, ',', '.') . ' ₺';
 ?>
 <!DOCTYPE html>
 <html lang="tr">
@@ -29,53 +49,69 @@ $bas_harf = mb_strtoupper(mb_substr($aktif_kullanici['gorunen_ad'], 0, 1, 'UTF-8
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;0,9..144,800;1,9..144,400&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="assets/style.css?v=<?= filemtime(__DIR__ . '/../assets/style.css') ?>">
 </head>
 <body>
 
 <div class="duzen">
 
-    <!-- YAN MENÜ -->
-    <aside class="yan-menu">
-        <a href="index.php" class="marka-ust">
-            <span class="logo-muhur">B</span>
-            <span class="marka-adi">BütçeTakip</span>
+    <!-- SOL İNCE İKON ŞERİDİ -->
+    <aside class="yan-menu" aria-label="Ana menü">
+        <a href="index.php" class="marka-kapak" title="BütçeTakip Panel">
+            <span class="logo-isaret">B</span>
+            <span class="marka-kisa">Bütçe</span>
         </a>
 
         <nav class="menu-listesi">
-            <span class="menu-baslik">Defter</span>
             <?php foreach ($menu as $anahtar => $oge): ?>
                 <a href="<?= $oge['adres'] ?>" class="menu-oge <?= $aktif_sayfa === $anahtar ? 'aktif' : '' ?>">
-                    <span class="menu-no"><?= $oge['no'] ?></span>
-                    <?= guvenli($oge['ad']) ?>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <?= $oge['ikon'] ?>
+                    </svg>
+                    <span><?= guvenli($oge['ad']) ?></span>
                 </a>
             <?php endforeach; ?>
         </nav>
 
         <div class="menu-alt">
-            <!-- Yan menüde hızlı maaş özeti -->
-            <a href="profil.php" class="yan-maas-kutu" title="Maaş ve limiti düzenle">
-                <span class="ust-etiket">Aylık Maaş</span>
-                <strong><?= para_formati($aktif_kullanici['aylik_maas']) ?></strong>
-                <small>Limit: <?= para_formati($aktif_kullanici['aylik_limit']) ?> · Düzenle →</small>
-            </a>
-
-            <button type="button" class="tema-dugme" onclick="temaDegistir()" title="Gece / gündüz">
-                <span class="tema-ikon-gunduz">☾ Gece modu</span>
-                <span class="tema-ikon-gece">☀ Gündüz modu</span>
+            <button type="button" class="yan-ikon-dugme" onclick="temaDegistir()" title="Gece / Gündüz modu" aria-label="Tema değiştir">
+                <span class="tema-ikon-gunduz">☾</span>
+                <span class="tema-ikon-gece">☀</span>
             </button>
-
-            <div class="kullanici-karti">
-                <a href="profil.php" class="avatar" title="Profili düzenle"><?= guvenli($bas_harf) ?></a>
-                <a href="profil.php" class="kullanici-bilgi" style="text-decoration:none">
-                    <strong><?= guvenli($aktif_kullanici['gorunen_ad']) ?></strong>
-                    <small>@<?= guvenli($kullanici_adi) ?></small>
-                </a>
-                <a href="cikis.php" class="cikis-baglanti" title="Çıkış yap">Çıkış</a>
-            </div>
+            <a href="cikis.php" class="yan-ikon-dugme cikis" title="Güvenli çıkış yap" aria-label="Çıkış yap">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
+                </svg>
+            </a>
         </div>
     </aside>
 
-    <!-- ANA İÇERİK -->
-    <main class="ana-alan">
+    <!-- SAĞ İÇERİK ÇERÇEVESİ -->
+    <div class="icerik-cerceve">
+
+        <!-- ÜST DURUM ÇUBUĞU -->
+        <header class="ust-bar">
+            <div class="ust-bar-sol">
+                <span>BütçeTakip</span>
+                <span class="ust-bar-yildiz" aria-hidden="true">✦</span>
+            </div>
+
+            <div class="ust-bar-orta">
+                <span><span class="ust-bar-yildiz">✦</span> <strong>%<?= $ust_birikim_yuzde ?></strong> birikim hedefi</span>
+                <span class="ust-nokta">·</span>
+                <span>Aylık limit <strong><?= guvenli($ust_limit_bilgi) ?></strong></span>
+            </div>
+
+            <div class="ust-bar-sag">
+                <span class="ust-tarih"><?= guvenli(tarih_formati(date('Y-m-d'))) ?></span>
+                <a href="profil.php" class="avatar-hap" title="Profil & Maaş ayarları">
+                    <span class="avatar"><?= guvenli($bas_harf) ?></span>
+                    <span><?= guvenli($aktif_kullanici['ilk_ad']) ?></span>
+                </a>
+                <a href="ekle.php" class="dugme dugme-ana" style="padding:7px 14px;font-size:12px">+ Yeni kayıt</a>
+            </div>
+        </header>
+
+        <!-- ANA ALAN -->
+        <main class="ana-alan">

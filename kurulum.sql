@@ -1,9 +1,9 @@
 -- ============================================================================
 -- BütçeTakip — Kurulum SQL Dosyası (kurulum.sql)
--- İnternet Programcılığı I — Vize Sonrası 5 Haftalık Proje Görevi
+-- İnternet Programcılığı I — Vize Sonrası Proje Görevi (Güncel Şema)
 --
 -- İçerik:
---   1. Veritabanı ve tabloların oluşturulması (kullanicilar ve harcamalar)
+--   1. Veritabanı ve tablolar (kullanicilar, harcamalar, eposta_dogrulamalar)
 --   2. password_hash() ile özetlenmiş iki farklı test hesabı
 --   3. İki hesaba ait farklı örnek harcama kayıtları
 --   4. 1. Hafta kontrol sorgu örnekleri (en altta yorum satırları içinde)
@@ -18,22 +18,25 @@ USE `butcetakip`;
 SET NAMES utf8mb4;
 
 -- Temiz kurulum için mevcut tabloları bağımlılık sırasına göre kaldır
+DROP TABLE IF EXISTS `eposta_dogrulamalar`;
 DROP TABLE IF EXISTS `harcamalar`;
 DROP TABLE IF EXISTS `kullanicilar`;
 
 -- 1) Kullanıcılar Tablosu
 CREATE TABLE `kullanicilar` (
-    `id`            INT AUTO_INCREMENT PRIMARY KEY,
-    `kullanici_adi` VARCHAR(30)   NOT NULL UNIQUE,
-    `ad_soyad`      VARCHAR(60)   NOT NULL,
-    `eposta`        VARCHAR(120)  NULL,
-    `sifre_hash`    VARCHAR(255)  NOT NULL,
-    `aylik_maas`    DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-    `aylik_limit`   DECIMAL(12,2) NOT NULL DEFAULT 0.00,
-    `hedef_ad`      VARCHAR(80)   NOT NULL DEFAULT 'Yeni Bilgisayar & Birikim',
-    `hedef_tutar`   DECIMAL(12,2) NOT NULL DEFAULT 30000.00,
-    `hedef_biriken` DECIMAL(12,2) NOT NULL DEFAULT 4500.00,
-    `olusturma`     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
+    `id`                INT AUTO_INCREMENT PRIMARY KEY,
+    `kullanici_adi`     VARCHAR(30)   NOT NULL UNIQUE,
+    `ad_soyad`          VARCHAR(60)   NOT NULL,
+    `eposta`            VARCHAR(120)  NULL,
+    `google_id`         VARCHAR(64)   NULL UNIQUE,
+    `eposta_dogrulandi` TINYINT(1)    NOT NULL DEFAULT 1,
+    `sifre_hash`        VARCHAR(255)  NOT NULL,
+    `aylik_maas`        DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `aylik_limit`       DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+    `hedef_ad`          VARCHAR(80)   NOT NULL DEFAULT 'Yeni Bilgisayar & Birikim',
+    `hedef_tutar`       DECIMAL(12,2) NOT NULL DEFAULT 30000.00,
+    `hedef_biriken`     DECIMAL(12,2) NOT NULL DEFAULT 4500.00,
+    `olusturma`         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 2) Harcamalar (Kayıtlar) Tablosu
@@ -54,16 +57,32 @@ CREATE TABLE `harcamalar` (
         FOREIGN KEY (`kullanici_id`) REFERENCES `kullanicilar`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 3) İki Farklı Test Hesabı (Parolalar PHP password_hash(PASSWORD_DEFAULT) ile üretilmiştir)
+-- 3) Geçici E-posta Doğrulama Kodları (6 Haneli OTP) Tablosu
+--    Kayıt (normal veya Google) sırasında kod doğrulanana kadar kullanıcı
+--    `kullanicilar` tablosuna eklenmez; yalnızca bu geçici tabloda bekler.
+CREATE TABLE `eposta_dogrulamalar` (
+    `id`             INT AUTO_INCREMENT PRIMARY KEY,
+    `token`          VARCHAR(64)  NOT NULL UNIQUE,
+    `eposta`         VARCHAR(120) NOT NULL,
+    `kod_hash`       VARCHAR(255) NOT NULL,
+    `kayit_tipi`     ENUM('normal','google') NOT NULL DEFAULT 'normal',
+    `aday_veri_json` TEXT         NOT NULL,
+    `deneme_sayisi`  TINYINT      NOT NULL DEFAULT 0,
+    `son_gonderim`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `son_gecerlilik` DATETIME     NOT NULL,
+    INDEX `idx_eposta` (`eposta`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 4) İki Farklı Test Hesabı (Parolalar PHP password_hash(PASSWORD_DEFAULT) ile üretilmiştir)
 --    Hesap 1 -> kullanici_adi: emin    | sifre: 1234
 --    Hesap 2 -> kullanici_adi: misafir | sifre: misafir
 INSERT INTO `kullanicilar`
-    (`id`, `kullanici_adi`, `ad_soyad`, `eposta`, `sifre_hash`, `aylik_maas`, `aylik_limit`, `hedef_ad`, `hedef_tutar`, `hedef_biriken`)
+    (`id`, `kullanici_adi`, `ad_soyad`, `eposta`, `google_id`, `eposta_dogrulandi`, `sifre_hash`, `aylik_maas`, `aylik_limit`, `hedef_ad`, `hedef_tutar`, `hedef_biriken`)
 VALUES
-    (1, 'emin',    'Emin Kaya',         'emin@test.local',    '$2y$10$IORMlw6GJS6AnDphnuMny.ZWBKinvrqLoqlYSOdz3/pnsV88je0ZG', 42000.00, 25000.00, 'MacBook Pro Kumbarası', 45000.00, 12500.00),
-    (2, 'misafir', 'Misafir Kullanıcı', 'misafir@test.local', '$2y$10$rZEY7KXskcKydZN2dNkziulwSAKNKddbgY8kvm6YvXEeBpIclcQQK', 15000.00,  8000.00, 'Yaz Tatili Fonu',       12000.00,  2400.00);
+    (1, 'emin',    'Emin Kaya',         'emin@test.local',    NULL, 1, '$2y$10$IORMlw6GJS6AnDphnuMny.ZWBKinvrqLoqlYSOdz3/pnsV88je0ZG', 42000.00, 25000.00, 'MacBook Pro Kumbarası', 45000.00, 12500.00),
+    (2, 'misafir', 'Misafir Kullanıcı', 'misafir@test.local', NULL, 1, '$2y$10$rZEY7KXskcKydZN2dNkziulwSAKNKddbgY8kvm6YvXEeBpIclcQQK', 15000.00,  8000.00, 'Yaz Tatili Fonu',       12000.00,  2400.00);
 
--- 4) Örnek Harcama Kayıtları
+-- 5) Örnek Harcama Kayıtları
 --    1..8  -> 1 numaralı test hesabı (emin)
 --    9..12 -> 2 numaralı test hesabı (misafir)
 INSERT INTO `harcamalar`

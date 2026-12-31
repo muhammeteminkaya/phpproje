@@ -87,3 +87,18 @@ Bu belge, **Vize Sonrası Beş Haftalık Proje Görevi** kapsamında zorunlu tut
   * `duzenle.php?id=1` isteği HTTP `404` ve yetkisiz/bulunamadı mesajı döndürür (`UPDATE` çalışmaz).
   * `sil.php` ve `durum.php` adreslerine gönderilen `id = 1` POST istekleri `index.php?hata=bulunamadi` adresine yönlendirilir.
   * `id = 1` kaydı veritabanında silinmez ve başlık/tutar/durum değerleri hiçbir değişikliğe uğramadan aynen kalır. **Başarılı.**
+
+---
+
+## Test 8 — 6 Haneli E-posta Doğrulama (OTP) ve Google OAuth Güvenli Yönlendirme
+* **Adımlar:**
+  1. `giris.php?mod=kayit` sekmesinde demo bilgi notunun kaldırıldığı, finans sözlerinin ve Google ile kayıt düğmesinin görüntülendiği kontrol edilir.
+  2. Geçerli bilgilerle (`deniz_y`, `deniz@test.local`, şifre `123456`) kayıt formu gönderilir.
+  3. Veritabanında `kullanicilar` ve `eposta_dogrulamalar` tabloları kontrol edilir.
+  4. `dogrula.php` ekranında önce hatalı bir kod (`000000`), ardından yerel test modunda gösterilen doğru 6 haneli kod girilir.
+  5. `google_ayar.php` yokken `google_giris.php` adresi ziyaret edilir.
+* **Beklenen ve Alınan Sonuç:**
+  * Kayıt formu gönderildiğinde `kullanicilar` tablosuna hemen satır eklenmez; `eposta_dogrulamalar` tablosunda özetlenmiş (hash) 6 haneli kod kaydı oluşturulur ve kullanıcı `dogrula.php` sayfasına yönlendirilir.
+  * Hatalı kod (`000000`) reddedilir ve deneme sayacı artırılır.
+  * Doğru 6 haneli kod girildiğinde kullanıcı `eposta_dogrulandi = 1` olarak `kullanicilar` tablosuna eklenir, doğrulama kaydı temizlenir ve oturum başlatılarak `index.php` paneline yönlendirilir.
+  * `google_ayar.php` yapılandırılmamışken `google_giris.php` hata vermeden `giris.php` sayfasına anlaşılır bir bilgi mesajıyla yönlendirir. **Başarılı.**
